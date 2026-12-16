@@ -983,10 +983,10 @@
         // geo.p = [[จังหวัด, [[อำเภอ, [[ตำบล, รหัสไปรษณีย์], ...]], ...]], ...]
         (r[1].p || []).forEach(function (pv) { var d = tree[pv[0]] = {}; (pv[1] || []).forEach(function (x) { d[x[0]] = x[1] || []; }); });
         var provinces = Object.keys(tree);
-        var shopTypes = ((lk.lists || {}).SHOP_TYPE || []).map(function (o) { return [o.code, o.nameTh]; });
+        var shopTypes = ((lk.lists || {}).CUSTOMER_CHANNEL || []).map(function (o) { return [o.code, String(o.nameTh || o.code).split('>').pop().trim()]; });
         el.innerHTML = '<div class="card">' +
           '<label class="f"><span>ชื่อร้าน <i>*</i></span><input class="input" id="Name"></label>' +
-          '<label class="f"><span>ประเภทร้าน <i>*</i></span><select class="input" id="ShopType">' + opts(shopTypes) + '</select></label>' +
+          '<label class="f"><span>ประเภทร้านค้า <i>*</i></span><select class="input" id="CustomerChannel">' + opts(shopTypes) + '</select></label>' +
           '<label class="f"><span>เบอร์โทร <i>*</i></span><input class="input" id="Phone" inputmode="tel" placeholder="08x-xxx-xxxx"></label>' +
           '<label class="f"><span>เลขประจำตัวผู้เสียภาษี (13 หลัก ถ้ามี)</span><input class="input" id="TaxId" inputmode="numeric" maxlength="13"><div class="err hidden" id="taxErr">เลขผู้เสียภาษีไม่ถูกต้อง</div></label>' +
           '<label class="f"><span>บ้านเลขที่ / หมู่ / ถนน <i>*</i></span><input class="input" id="Address"></label>' +
@@ -1027,8 +1027,8 @@
             .catch(function (e) { toast(e.message, true); });
         };
         $('#save').onclick = function () {
-          var v = {}; ['Name', 'ShopType', 'Phone', 'TaxId', 'Address', 'Province', 'District', 'Subdistrict', 'Postcode'].forEach(function (k) { v[k] = $('#' + k).value.trim(); });
-          var miss = [['Name', 'ชื่อร้าน'], ['ShopType', 'ประเภทร้าน'], ['Phone', 'เบอร์โทร'], ['Address', 'ที่อยู่'], ['Province', 'จังหวัด'], ['District', 'อำเภอ'], ['Subdistrict', 'ตำบล']]
+          var v = {}; ['Name', 'CustomerChannel', 'Phone', 'TaxId', 'Address', 'Province', 'District', 'Subdistrict', 'Postcode'].forEach(function (k) { v[k] = $('#' + k).value.trim(); });
+          var miss = [['Name', 'ชื่อร้าน'], ['CustomerChannel', 'ประเภทร้านค้า'], ['Phone', 'เบอร์โทร'], ['Address', 'ที่อยู่'], ['Province', 'จังหวัด'], ['District', 'อำเภอ'], ['Subdistrict', 'ตำบล']]
             .filter(function (k) { return !v[k[0]]; });
           if (miss.length) { toast('กรุณากรอก ' + miss.map(function (m) { return m[1]; }).join(', '), true); return; }
           if (!/^0\d{8,9}$/.test(v.Phone.replace(/\D/g, ''))) { toast('เบอร์โทรไม่ถูกต้อง', true); return; }
