@@ -1,4 +1,4 @@
-/* INCA Go Sales — แอปพนักงานขาย (แวนเซลล์ / พรีเซลล์) เชื่อมกับระบบ DMS
+/* INCA LOGISTIC SALES — แอปพนักงานขาย (แวนเซลล์ / พรีเซลล์) เชื่อมกับระบบ DMS
  * ทุกข้อมูลอ่าน/เขียนผ่าน Web App ของ DMS (POST {fn, args})
  * ไฟล์เดียว ไม่ใช้ไลบรารีภายนอก */
 (function () {
@@ -482,6 +482,7 @@
     $('#tabs').classList.toggle('hidden', !shell);
     if (shell) {
       $('#title').textContent = typeof v.title === 'function' ? v.title(S.view.params) : v.title;
+    $('#title').classList.toggle('app-name', S.view.name === 'home');   // ชื่อแอปยาว ให้พอดีจอเล็ก
       var tabRoot = S.stack.length === 1 && S.stack[0].name === 'home' && ['customers', 'sell', 'stock', 'bills', 'orders'].indexOf(S.view.name) >= 0 && !(S.view.params || {}).pick;
       $('#back').classList.toggle('hidden', !S.stack.length || tabRoot);
       var u0 = S.boot.user;
@@ -611,7 +612,7 @@
     var st = document.documentElement.style;
     st.setProperty('--brown', c); st.setProperty('--dark', shade(c, -0.34)); st.setProperty('--soft', shade(c, 0.86));
     var m = document.querySelector('meta[name=theme-color]'); if (m) m.setAttribute('content', shade(c, -0.34));
-    document.title = b.salesAppName || 'INCA Go Sales';
+    document.title = b.salesAppName || 'INCA LOGISTIC SALES';
   }
   function logoHtml() {
     var b = brand();
@@ -630,7 +631,7 @@
   // ---------------------------------------------------------------- setup
   VIEWS.setup = {
     render: function (el) {
-      el.innerHTML = '<div class="login">' + logoHtml() + '<h2 style="margin:0 0 2px">' + esc(brand().salesAppName || 'INCA Go Sales') + '</h2>' + taglineHtml() + '<h3 style="margin:6px 0 0">ตั้งค่าการเชื่อมต่อ</h3>' +
+      el.innerHTML = '<div class="login">' + logoHtml() + '<h2 style="margin:0 0 2px">' + esc(brand().salesAppName || 'INCA LOGISTIC SALES') + '</h2>' + taglineHtml() + '<h3 style="margin:6px 0 0">ตั้งค่าการเชื่อมต่อ</h3>' +
         '<p class="muted small">วางลิงก์ Web App ของระบบ DMS (ลงท้ายด้วย /exec)<br>ขอลิงก์ได้จาก System Support</p>' +
         '<label class="f" style="text-align:left"><span>ลิงก์ DMS</span><input class="input" id="u" inputmode="url" placeholder="https://script.google.com/macros/s/…/exec" value="' + esc(S.url) + '"></label>' +
         '<button class="btn pri block" id="ok" type="button">เชื่อมต่อ</button></div>';
@@ -651,7 +652,7 @@
   VIEWS.login = {
     render: function (el) {
       var user = LS.get('username') || '', pin = '';
-      el.innerHTML = '<div class="login">' + logoHtml() + '<h2 style="margin:0 0 4px">' + esc(brand().salesAppName || 'INCA Go Sales') + '</h2>' + taglineHtml() +
+      el.innerHTML = '<div class="login">' + logoHtml() + '<h2 style="margin:0 0 4px">' + esc(brand().salesAppName || 'INCA LOGISTIC SALES') + '</h2>' + taglineHtml() +
         '<div class="muted small" style="margin-bottom:14px">' + esc(brand().company || '') + (brand().company ? ' · ' : '') + 'เข้าระบบด้วย User และ PIN</div>' +
         '<input class="input c" id="un" placeholder="User เช่น V01, PS01" autocapitalize="characters" autocomplete="username" value="' + esc(user) + '">' +
         '<div class="dots">' + [0, 1, 2, 3, 4, 5].map(function () { return '<span></span>'; }).join('') + '</div>' +
@@ -760,7 +761,7 @@
 
   // ---------------------------------------------------------------- home
   VIEWS.home = {
-    shell: true, title: function () { return brand().salesAppName || 'INCA Go Sales'; },
+    shell: true, title: function () { return brand().salesAppName || 'INCA LOGISTIC SALES'; },
     render: function (el) {
       var u = S.boot.user;
       var quick = isVan()
@@ -827,7 +828,7 @@
         '<div class="it" data-go="changePin">เปลี่ยน PIN</div><div class="it" id="refresh">โหลดข้อมูลสินค้า/ลูกค้าใหม่</div>' +
         (isVan() ? '<div class="it" id="tprn">ทดสอบเครื่องพิมพ์</div>' : '') +
         '<div class="it" id="out" style="color:var(--red)">ออกจากระบบ</div></div>' +
-        '<p class="muted small c">' + esc(brand().salesAppName || 'INCA Go Sales') + ' · เชื่อมต่อ INCA Go</p>';
+        '<p class="muted small c">' + esc(brand().salesAppName || 'INCA LOGISTIC SALES') + '</p>';
       $$('[data-go]').forEach(function (b) { b.onclick = function () { go(b.getAttribute('data-go')); }; });
       $('#refresh').onclick = function () { Promise.all([loadCatalog(true), loadParties(true)]).then(function () { toast('อัปเดตข้อมูลแล้ว'); }).catch(fail); };
       if ($('#tprn')) $('#tprn').onclick = function () {
