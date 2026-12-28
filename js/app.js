@@ -61,13 +61,23 @@
     ERR_CREDIT_LIMIT: 'เกินวงเงินเครดิตของลูกค้า', ERR_STOCK_SHORT: 'สินค้าในสต็อกไม่พอ', ERR_CUSTOMER_BLOCKED: 'ร้านนี้ถูกระงับการขาย',
     ERR_CL_OVER: 'ยอดที่รับไว้มากกว่ายอดบิลในระบบ กรุณาแจ้งแอดมินให้บันทึกรับชำระ — อย่าลบรายการนี้', ERR_CL_UNBALANCED: 'ยอดรับเงินไม่ตรงกับยอดบิล',
     ERR_BUSY: 'ระบบกำลังทำงานอื่นอยู่ กรุณาลองใหม่', ERR_NOT_FOR_VAN: 'มีสินค้าที่ไม่ได้เปิดขายบนรถ', ERR_PRODUCT_NOT_FOUND: 'มีสินค้าที่ปิดการขายแล้ว ลบออกจากบิลแล้วลองใหม่',
-    ERR_CUSTOMER_NOT_ACTIVE: 'ร้านนี้ยังไม่ได้รับอนุมัติ หรือปิดการใช้งานแล้ว', ERR_NO_VAN: 'ยังไม่ได้ผูกรถแวนกับผู้ใช้นี้ กรุณาติดต่อแอดมิน'
+    ERR_CUSTOMER_NOT_ACTIVE: 'ร้านนี้ยังไม่ได้รับอนุมัติ หรือปิดการใช้งานแล้ว', ERR_NO_VAN: 'ยังไม่ได้ผูกรถแวนกับผู้ใช้นี้ กรุณาติดต่อแอดมิน',
+    ERR_VAN_STOCK_NEG: 'ทำรายการนี้ไม่ได้ เพราะของบนรถจะติดลบ', ERR_VAN_CLOSED: 'ปิดรถของวันนี้แล้ว ขายต่อไม่ได้ — ถ้าจำเป็นให้แจ้งแอดมิน',
+    ERR_VAN_NOT_CLOSED: 'ยังไม่ได้ปิดรถของวันก่อน กรุณาปิดรถก่อนขาย', ERR_VC_ALREADY: 'ปิดรถของวันนี้ส่งไปแล้ว', ERR_VC_CHANGED: 'ยอดในระบบเพิ่งเปลี่ยน ตรวจตัวเลขแล้วส่งอีกครั้ง',
+    ERR_VC_CASH: 'กรุณาใส่เงินสดที่นับได้ (ไม่มีเงินสดใส่ 0)', ERR_VC_COUNT: 'ยังนับของไม่ครบทุกรายการ', ERR_VC_REASON: 'รายการที่ไม่ตรงต้องใส่เหตุผล', ERR_VC_CANCEL_WAIT: 'มีบิลที่รอแอดมินตัดสินเรื่องยกเลิก ต้องรอผลก่อนปิดรถ',
+    ERR_VC_STATUS: 'รายการนี้ถูกดำเนินการไปแล้ว', ERR_CANCEL_PAID: 'บิลนี้บัญชียืนยันรับเงินแล้ว ขอยกเลิกไม่ได้ กรุณาติดต่อบัญชี', ERR_CANCEL_CHILD: 'มีเอกสารอื่นต่อจากใบนี้แล้ว (ใบกำกับ / ใบรับคืน / ใบลดหนี้) ขอยกเลิกไม่ได้',
+    ERR_RT_NEED_INV: 'ต้องเลือกบิลที่ร้านซื้อไปก่อน', ERR_RT_OVER: 'คืนเกินจำนวนที่ซื้อในบิลนี้'
   };
   function errText(e) {
     if (!e) return 'เกิดข้อผิดพลาด';
     var code = e.code || e.message || String(e);
     var t = ERR[code];
     if (code === 'ERR_REPRINT_LIMIT' && e.params && e.params.max !== undefined) t += ' (' + e.params.max + ' ครั้ง)';
+    var ep = e.params || {};
+    if (code === 'ERR_STOCK_SHORT' && ep.name) t = (isVan() ? 'ขายไม่ได้ — ' : '') + ep.name + ' มีเหลือ ' + ep.have + ' ' + (ep.unit || '') + ' แต่ต้องใช้ ' + ep.need;
+    if ((code === 'ERR_VAN_CLOSED' || code === 'ERR_VAN_NOT_CLOSED') && ep.date) t += ' (วันที่ ' + thDate(ep.date) + ')';
+    if (code === 'ERR_VC_COUNT' && ep.name) t = 'ยังไม่ได้นับ ' + ep.name;
+    if (code === 'ERR_RT_OVER' && ep.name) t = ep.name + ' คืนได้อีกไม่เกิน ' + ep.max + ' ' + (ep.unit || '');
     if (!t && code === 'ERR_REQUIRED' && e.params && e.params.field) t = 'กรุณากรอก ' + e.params.field;
     return t || ('เกิดข้อผิดพลาด (' + code + ')');
   }
@@ -117,8 +127,8 @@
   // อ่านข้อมูล: เก็บผลล่าสุดไว้ในเครื่อง ถ้าเน็ตหลุดใช้ของในเครื่อง
   // บันทึกข้อมูล: ส่งไม่ได้ → เข้าคิวในเครื่อง (outbox) ส่งเองเมื่อมีสัญญาณ · ทุกรายการมีรหัสอ้างอิง (ClientRef) กันบันทึกซ้ำ
   var CACHE_FNS = { apiProductCatalog: 1, apiPartyList: 1, apiLookups: 1, apiGeo: 1, apiStockOnHand: 1, apiAppHome: 1, apiCollectPending: 1,
-                    apiDocList: 1, apiDocGet: 1, apiCustomerGet: 1, apiCustomerList: 1 };
-  var KEEP_FNS = { apiProductCatalog: 1, apiPartyList: 1, apiLookups: 1, apiGeo: 1, apiStockOnHand: 1, apiCollectPending: 1, apiAppHome: 1 };
+                    apiDocList: 1, apiDocGet: 1, apiCustomerGet: 1, apiCustomerList: 1, apiVanDay: 1, apiMyUnpaid: 1 };
+  var KEEP_FNS = { apiProductCatalog: 1, apiPartyList: 1, apiLookups: 1, apiGeo: 1, apiStockOnHand: 1, apiCollectPending: 1, apiAppHome: 1, apiVanDay: 1 };
   function myId() { return S.boot && S.boot.user ? S.boot.user.UserId : ''; }
   function hashStr(t) { var h = 5381; for (var i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) | 0; return (h >>> 0).toString(36); }
   function ckey(fn, raw) { return 'c.' + hashStr(S.url || '') + '.' + myId() + '.' + fn + '.' + hashStr(JSON.stringify(raw)); }
@@ -201,11 +211,25 @@
       if (!m) return Promise.resolve({ queued: true, item: obAdd(fn, raw, meta) });
       raw = subst(raw, 'L:' + meta.dep, m.id); meta.dep = '';
     }
-    return api.apply(null, [fn].concat(raw)).then(function (d) { return { data: d }; }, function (e) {
+    return api.apply(null, [fn].concat(raw)).then(function (d) { afterSent(meta.kind, meta.local); return { data: d }; }, function (e) {
       if (!e || e.code !== 'ERR_NETWORK') throw e;
       return { queued: true, item: obAdd(fn, raw, meta) };
     });
   }
+  /** ของออกจากรถแล้ว → หักยอดที่เก็บในเครื่องทันที (ถ้าสัญญาณหลุดต่อจากนี้ จะไม่เห็นของที่ขายไปแล้ว) */
+  function afterSent(kind, local) {
+    if (kind === 'CL' && local && local.inv) {                                // รับเงินแล้ว → เอาบิลออกจากรายการรอรับเงินในเครื่อง กันรับซ้ำตอนสัญญาณหลุด
+      var kp = ckey('apiCollectPending', []), pd = jget(kp, null), kg = ckey('apiDocGet', [local.inv]), dg = jget(kg, null);
+      if (pd && Array.isArray(pd.d)) { pd.d = pd.d.filter(function (x) { return x.DocId !== local.inv; }); jset(kp, pd); }
+      if (dg && dg.d && dg.d.doc) { dg.d.doc.PaymentStatus = 'COLLECTING'; jset(kg, dg); }
+    }
+    var wh = S.boot && S.boot.user.VanWarehouseId;
+    if (!wh || (kind !== 'INV' && kind !== 'VU') || !local || !local.items) return;
+    var k = ckey('apiStockOnHand', [wh]), c = jget(k, null);
+    if (c && c.d && c.d.qty) { cutStock(c.d.qty, local.items); jset(k, c); }
+    if (kind === 'INV') { var k2 = ckey('apiVanDay', []), v = jget(k2, null); if (v && v.d) { v.d.openBills = num(v.d.openBills) + 1; jset(k2, v); } }
+  }
+  function cutStock(qty, items) { items.forEach(function (i) { if (qty[i.ProductCode]) qty[i.ProductCode][0] = r2(num(qty[i.ProductCode][0]) - num(i.QtyBase)); }); }
   function subst(o, from, to) {
     if (o === from) return to;
     if (Array.isArray(o)) return o.map(function (x) { return subst(x, from, to); });
@@ -240,7 +264,7 @@
       return api.apply(null, [it.fn].concat(raw)).then(function (r) {
         var id = r && typeof r === 'object' ? (r.DocId || r.CustomerId || '') : (typeof r === 'string' ? r : '');
         outmapSet(it.ref, { id: id, no: (r && r.DocNo) || '', at: Date.now() });
-        obRemove(it.ref); FL.sent++;
+        obRemove(it.ref); FL.sent++; afterSent(it.kind, it.local);
         return step();
       }, function (e) {
         if (!e || ['ERR_NETWORK', 'ERR_SESSION_EXPIRED', 'ERR_BUSY'].indexOf(e.code) >= 0) return end();
@@ -296,7 +320,7 @@
     d = JSON.parse(JSON.stringify(d));
     var inv = localDocs('INV'), so = localDocs('SO');
     if (fn === 'apiStockOnHand' && d.qty) {                                   // หักของที่ขายไปแล้วแต่ยังไม่ได้ส่ง
-      inv.forEach(function (x) { (x.local.items || []).forEach(function (i) { if (d.qty[i.ProductCode]) d.qty[i.ProductCode][0] = r2(num(d.qty[i.ProductCode][0]) - num(i.QtyBase)); }); });
+      mine.forEach(function (x) { if ((x.kind === 'INV' || (x.kind === 'VU' && x.st === 'wait')) && x.local && x.local.items) cutStock(d.qty, x.local.items); });
     } else if (fn === 'apiCollectPending') {
       d = d.filter(function (x) { return !clRefsTo(x.DocId); }).concat(inv.filter(function (x) { return !clRefsTo('L:' + x.ref); }).map(function (x) {
         var o = x.local.doc; return { DocId: o.DocId, DocNo: 'รอส่ง', DocDate: o.DocDate, PartyId: o.PartyId, PartyName: o.PartyName, NetTotal: o.NetTotal, PaymentType: o.PaymentType };
@@ -765,23 +789,26 @@
     render: function (el) {
       var u = S.boot.user;
       var quick = isVan()
-        ? [['sell', 'ขายสินค้า', 'ออกบิล + รับชำระ'], ['customers', 'ลูกค้า', 'ร้านในสายวิ่ง'], ['loadReq', 'ขอโหลดสินค้า', 'เติมของขึ้นรถ'], ['daySummary', 'ปิดรถวันนี้', 'ส่งเงิน + นับสต็อก']]
-        : [['sell', 'สั่งขาย', 'ส่งใบสั่งขาย + เช็กโปร'], ['customers', 'ลูกค้า', 'ร้านที่ดูแล'], ['newCustomer', 'ขอเปิดร้านใหม่', 'รอแอดมินอนุมัติ'], ['orders', 'ออเดอร์ของฉัน', 'สถานะการอนุมัติ']];
+        ? [['sell', 'ขายสินค้า', 'ออกบิล + รับชำระ'], ['customers', 'ลูกค้า', 'ร้านในสายวิ่ง'], ['loadReq', 'ขอโหลดสินค้า', 'เติมของขึ้นรถ'], ['returnReq', 'คืนของเข้าคลัง', 'ของเหลือบนรถ'], ['returns', 'รับคืนจากร้าน', 'ร้านคืนสินค้า'], ['daySummary', 'ปิดรถวันนี้', 'ส่งเงิน + นับของ']]
+        : [['sell', 'สั่งขาย', 'ส่งใบสั่งขาย + เช็กโปร'], ['customers', 'ลูกค้า', 'ร้านที่ดูแล'], ['newCustomer', 'ขอเปิดร้านใหม่', 'รอแอดมินอนุมัติ'], ['orders', 'ออเดอร์ของฉัน', 'สถานะการอนุมัติ'], ['unpaid', 'บิลค้างชำระ', 'ดูรายใบทุกร้าน'], ['returns', 'รับคืนจากร้าน', 'ร้านคืนสินค้า']];
       el.innerHTML = '<div class="stack"><div class="hello">สวัสดี <b>' + esc(u.FullName) + '</b></div><div id="alert"></div>' +
         '<div class="hero"><div class="lbl">ยอดขายวันนี้</div><div class="amt" id="hToday">฿—</div><div class="lbl" id="hBills"></div></div>' +
         '<div class="card target" id="hTarget"></div>' +
         '<div class="quick">' + quick.map(function (q) { return '<button type="button" class="qk" data-go="' + q[0] + '"><b>' + q[1] + '</b><span>' + q[2] + '</span></button>'; }).join('') + '</div>' +
         (isVan() ? '<div class="sec">ร้านที่ต้องเยี่ยมวันนี้ <span class="muted small" id="vcount"></span></div><div id="visits"><div class="muted small">กำลังโหลด…</div></div><div id="offplan"></div>' : '') + '</div>';
       $$('[data-go]').forEach(function (b) { b.onclick = function () { go(b.getAttribute('data-go')); }; });
-      return Promise.all([api('apiAppHome'), isVan() ? api('apiCollectPending') : Promise.resolve([]), loadParties().catch(function () { return []; })]).then(function (r) {
-        var h = r[0], pend = r[1];
+      return Promise.all([api('apiAppHome'), isVan() ? api('apiCollectPending') : Promise.resolve([]), loadParties().catch(function () { return []; }), vanDay()]).then(function (r) {
+        var h = r[0], pend = r[1], vb = vanBlock(r[3]), vd = r[3];
         $('#hToday').textContent = '฿' + money0(h.today.total);
         $('#hBills').textContent = h.today.count + (isVan() ? ' บิล' : ' ใบสั่งขาย') + ' วันนี้';
         var al = [];
+        if (vd && vd.returned) al.push('<button type="button" class="alert goClose">บัญชีส่งปิดรถวันที่ ' + thDate(vd.returned.date) + ' กลับให้นับใหม่: ' + esc(vd.returned.reason) + '</button>');
+        else if (vb) al.push('<button type="button" class="alert goClose">' + esc(vb.text) + (vb.kind === 'need' ? ' — แตะเพื่อปิดรถ' : '') + '</button>');
         if (isVan() && pend.length) al.push('<button type="button" class="alert" id="goCol">มีบิล ' + pend.length + ' ใบที่ยังไม่ได้รับชำระ — แตะเพื่อรับชำระ</button>');
         if (!isVan() && h.pendingOrders) al.push('<div class="alert">มีใบสั่งขาย ' + h.pendingOrders + ' ใบรอแอดมินอนุมัติ</div>');
         $('#alert').innerHTML = al.join('');
         if ($('#goCol')) $('#goCol').onclick = function () { go('collectList'); };
+        $$('.goClose').forEach(function (b) { b.onclick = function () { go('daySummary'); }; });
         var m = h.month;
         $('#hTarget').innerHTML = m.target
           ? '<div class="between"><span>ยอดเดือนนี้ เทียบเป้า</span><b>' + m.pct + '%</b></div><div class="bar"><i style="width:' + Math.min(m.pct, 100) + '%"></i></div>' +
@@ -822,8 +849,8 @@
     shell: true, title: 'เมนู',
     render: function (el) {
       var items = isVan()
-        ? [['loadReq', 'ขอโหลดสินค้าขึ้นรถ'], ['returnReq', 'ขอคืนสินค้าจากรถ'], ['daySummary', 'สรุปยอดขายวันนี้'], ['collectList', 'รับชำระเงิน'], ['newCustomer', 'เปิดร้านค้าใหม่'], ['customers', 'ลูกค้า'], ['outbox', 'รายการรอส่ง (ออฟไลน์)']]
-        : [['newCustomer', 'เปิดร้านค้าใหม่'], ['customers', 'ลูกค้าที่ดูแล'], ['outbox', 'รายการรอส่ง (ออฟไลน์)']];
+        ? [['loadReq', 'ขอโหลดสินค้าขึ้นรถ'], ['returnReq', 'ขอคืนสินค้าจากรถเข้าคลัง'], ['returns', 'รับคืนสินค้าจากร้าน'], ['daySummary', 'ปิดรถวันนี้'], ['daySales', 'สรุปยอดขายวันนี้'], ['collectList', 'รับชำระเงิน'], ['newCustomer', 'เปิดร้านค้าใหม่'], ['customers', 'ลูกค้า'], ['outbox', 'รายการรอส่ง (ออฟไลน์)']]
+        : [['newCustomer', 'เปิดร้านค้าใหม่'], ['customers', 'ลูกค้าที่ดูแล'], ['unpaid', 'บิลค้างชำระ'], ['returns', 'รับคืนสินค้าจากร้าน'], ['outbox', 'รายการรอส่ง (ออฟไลน์)']];
       el.innerHTML = '<div class="list">' + items.map(function (i) { return '<div class="it" data-go="' + i[0] + '">' + esc(i[1]) + '</div>'; }).join('') +
         '<div class="it" data-go="changePin">เปลี่ยน PIN</div><div class="it" id="refresh">โหลดข้อมูลสินค้า/ลูกค้าใหม่</div>' +
         (isVan() ? '<div class="it" id="tprn">ทดสอบเครื่องพิมพ์</div>' : '') +
@@ -913,7 +940,9 @@
           (c.Status === 'QUEUED' ? '<div class="alert">คำขอเปิดร้านนี้บันทึกไว้ในเครื่อง ยังไม่ได้ส่ง — ระบบจะส่งให้แอดมินเองเมื่อมีสัญญาณ</div>' :
            c.Status === 'PENDING' ? '<div class="alert">ร้านนี้รอแอดมินอนุมัติ — อนุมัติแล้วจะได้รหัสร้านจริงและเริ่มขายได้</div>' :
           '<button class="btn pri block" id="sell" type="button">' + (isVan() ? 'ขายร้านนี้' : 'สั่งขายร้านนี้') + '</button>' +
-          '<button class="btn block" id="rep" type="button">' + ic('repeat', 18) + ' สั่งเหมือนครั้งก่อน</button>') +
+          '<button class="btn block" id="rep" type="button">' + ic('repeat', 18) + ' สั่งเหมือนครั้งก่อน</button>' +
+          '<button class="btn block" id="srt" type="button">รับคืนสินค้าจากร้านนี้</button>' +
+          (c.Unpaid > 0 ? '<div class="card"><div class="sec" style="margin-top:0">บิลค้างชำระ</div><div id="up" class="small muted">กำลังโหลด…</div></div>' : '')) +
           '<div class="card"><div class="sec" style="margin-top:0">' + (isVan() ? 'บิลวันนี้' : 'ออเดอร์เดือนนี้') + '</div><div id="h" class="small muted">กำลังโหลด…</div></div>' +
           '<details class="card more"><summary>ตัวเลือกเพิ่มเติม</summary><div class="muted small" style="margin:8px 0">พิกัดร้าน: ' + (c.Lat ? esc(c.Lat + ', ' + c.Lng) : 'ยังไม่มี') +
           '<br>ใช้ปุ่มนี้เฉพาะตอนยืนอยู่หน้าร้านเท่านั้น</div><button class="btn block" id="gps" type="button">' + ic('pin', 18) + ' บันทึกพิกัดร้านจากตำแหน่งตอนนี้</button></details></div>';
@@ -931,6 +960,11 @@
         drawVisit();
         if (c.Status === 'PENDING' || c.Status === 'QUEUED') { $('#visitBox').innerHTML = ''; if (c.Status === 'QUEUED') $('#h').innerHTML = '-'; }
         if ($('#sell')) $('#sell').onclick = function () { go('sell', { party: c.CustomerId }); };
+        if ($('#srt')) $('#srt').onclick = function () { go('shopReturn', { party: c.CustomerId, name: c.Name }); };
+        if ($('#up')) api('apiMyUnpaid', c.CustomerId).then(function (u) {
+          if (!$('#up')) return;
+          $('#up').className = ''; $('#up').innerHTML = u.bills.map(unpaidRow).join('') + (u.credit ? '<div class="small muted">มีใบลดหนี้รอหัก ' + money(u.credit) + ' บาท</div>' : '') || '<span class="small muted">ไม่มีบิลค้าง</span>'; bindDocRows();
+        }).catch(function (e) { if ($('#up')) $('#up').textContent = errText(e); });
         if ($('#rep')) $('#rep').onclick = function () { go('sell', { party: c.CustomerId, repeat: true }); };
         $('#gps').onclick = function () {
           getGps().then(function (g) {
@@ -1086,7 +1120,13 @@
     shell: true, title: function () { return isVan() ? 'ขายสินค้า' : 'สั่งขาย'; },
     render: function (el, p) {
       var pre = isVan() ? api('apiCollectPending') : Promise.resolve([]);
-      return Promise.all([loadCatalog(), loadParties(), pre, isVan() ? api('apiStockOnHand', S.boot.user.VanWarehouseId) : Promise.resolve(null)]).then(function (r) {
+      return Promise.all([loadCatalog(), loadParties(), pre, isVan() ? api('apiStockOnHand', S.boot.user.VanWarehouseId) : Promise.resolve(null), vanDay()]).then(function (r) {
+        var vb = vanBlock(r[4]);
+        if (vb) {   // ปิดรถแล้ว / ยังไม่ปิดรถของวันก่อน
+          el.innerHTML = '<div class="warn">' + esc(vb.text) + '</div><div style="height:10px"></div><button class="btn pri block" id="vcGo" type="button">' + (vb.kind === 'need' ? 'ไปปิดรถ' : 'ดูใบปิดรถ') + '</button>';
+          $('#vcGo').onclick = function () { go('daySummary'); };
+          return;
+        }
         if (r[2].length) {   // แวน: ต้องรับชำระบิลก่อนหน้าก่อน
           el.innerHTML = '<div class="warn">ต้องรับชำระบิลด้านล่างให้เรียบร้อยก่อนขายร้านถัดไป</div><div style="height:10px"></div>' +
             r[2].map(function (d) { return '<div class="card"><div class="between"><div><div class="b">' + esc(d.DocNo) + '</div><div class="muted small">' + esc(d.PartyName) + '</div></div>' +
@@ -1095,6 +1135,9 @@
           return;
         }
         var stock = r[3] && r[3].visible ? r[3].qty : null;
+        if (isVan() && !stock) { el.innerHTML = '<div class="warn">ยังไม่รู้จำนวนของบนรถ จึงขายไม่ได้ — ต่อสัญญาณแล้วเปิดหน้านี้อีกครั้ง</div>'; return; }
+        /** แวน: จำนวนที่ขายได้จริง (หน่วยเล็กสุด) · เครดิต: ไม่จำกัด */
+        var canSell = function (code) { return isVan() ? Math.max(0, Math.floor(num((stock[code] || [0])[0]) + 1e-6)) : Infinity; };
         if (!S.cart || (p.party && S.cart.party !== p.party)) {
           if (S.cart && S.cart.party && S.cart.started) trk('ORDER_CANCEL', { cid: S.cart.party });
           S.cart = newCart(p.party || '');
@@ -1122,11 +1165,14 @@
         ps.oninput = debounce(function () {
           var q = ps.value.trim().toLowerCase();
           if (!q && !showAll) { dd.classList.add('hidden'); return; }
-          var l = S.cat.filter(function (x) { return !q || (x.ProductCode + ' ' + x.NameTh).toLowerCase().indexOf(q) >= 0; }).slice(0, q ? 30 : 80);
+          var l = S.cat.filter(function (x) { return q ? (x.ProductCode + ' ' + x.NameTh).toLowerCase().indexOf(q) >= 0 : canSell(x.ProductCode) > 0; });
+          if (isVan()) l.sort(function (a, b) { return (canSell(a.ProductCode) ? 0 : 1) - (canSell(b.ProductCode) ? 0 : 1); });
+          l = l.slice(0, q ? 30 : 80);
           dd.innerHTML = l.map(function (x) {
+            if (!canSell(x.ProductCode)) return '<div class="soldout" aria-disabled="true"><div class="b small">' + esc(x.ProductCode) + '</div>' + esc(x.NameTh) + '<div class="small t-r">ไม่มีของบนรถ — ขายไม่ได้</div></div>';
             return '<div data-p="' + esc(x.ProductCode) + '"><div class="b small">' + esc(x.ProductCode) + '</div>' + esc(x.NameTh) +
               (stock ? '<div class="muted small">บนรถ ' + esc(qtyText(x.ProductCode, (stock[x.ProductCode] || [0])[0])) + '</div>' : '') + '</div>';
-          }).join('') || '<div class="muted">ไม่พบสินค้า</div>';
+          }).join('') || '<div class="muted">' + (isVan() && !q ? 'ไม่มีสินค้าบนรถ — ต้องขอโหลดสินค้าก่อน' : 'ไม่พบสินค้า') + '</div>';
           dd.classList.remove('hidden');
           $$('[data-p]', dd).forEach(function (d) {
             d.onclick = function () {
@@ -1162,7 +1208,9 @@
           $$('[data-d]').forEach(function (b) {
             b.onclick = function () {
               var a = b.getAttribute('data-d').split('|'), it = cart.items[+a[0]];
-              it.base = Math.max(0, it.base + num(a[1]) * num(a[2])); draw(); price();
+              var nb = Math.max(0, it.base + num(a[1]) * num(a[2])), mx = canSell(it.code);
+              if (nb > mx && nb > it.base) { toast('บนรถมีแค่ ' + qtyText(it.code, mx) + ' ขายเกินไม่ได้', true); return; }
+              it.base = nb; draw(); price();
             };
           });
           $$('[data-q]').forEach(function (inp) {
@@ -1171,6 +1219,8 @@
               var a = inp.getAttribute('data-q').split('|'), it = cart.items[+a[0]];
               var parts = splitBase(it.code, it.base), cur = (parts.filter(function (x) { return x.unit === a[1]; })[0] || { qty: 0 }).qty;
               it.base = Math.max(0, it.base + (Math.max(0, Math.floor(num(inp.value))) - cur) * baseOf(it.code, a[1], 1));   // ดีดเป็นหน่วยใหญ่อัตโนมัติ
+              var mx = canSell(it.code);
+              if (it.base > mx) { it.base = mx; toast('บนรถมีแค่ ' + qtyText(it.code, mx) + ' ปรับจำนวนให้แล้ว', true); }
               setTimeout(function () { draw(); price(); }, 0);
             };
           });
@@ -1181,14 +1231,16 @@
             var last = l.filter(function (d) { return ['CANCELLED', 'REJECTED'].indexOf(d.Status) < 0; })[0];
             if (!last) { toast('ร้านนี้ยังไม่เคยมี' + (isVan() ? 'บิล' : 'ออเดอร์'), true); return; }
             return api('apiDocGet', last.DocId).then(function (g) {
-              var add = 0;
+              var add = 0, cut = 0;
               (g.items || []).forEach(function (i) {
                 if (String(i.IsFree) === 'TRUE' || !S.catMap[i.ProductCode]) return;
+                if (!canSell(i.ProductCode)) { cut++; return; }
                 var it = cart.items.filter(function (x) { return x.code === i.ProductCode; })[0];
                 if (!it) { it = { code: i.ProductCode, base: 0 }; cart.items.push(it); }
                 it.base += num(i.QtyBase); add++;
+                if (it.base > canSell(i.ProductCode)) { it.base = canSell(i.ProductCode); cut++; }
               });
-              toast(add ? 'ใส่สินค้าตาม ' + last.DocNo + ' แล้ว ' + add + ' รายการ — แก้จำนวนได้' : 'ไม่มีสินค้าที่สั่งซ้ำได้', !add);
+              toast(add ? 'ใส่สินค้าตาม ' + last.DocNo + ' แล้ว ' + add + ' รายการ — ' + (cut ? 'ของบนรถไม่พอ ' + cut + ' รายการ ปรับลดให้แล้ว' : 'แก้จำนวนได้') : cut ? 'ไม่มีสินค้าเหล่านี้บนรถ' : 'ไม่มีสินค้าที่สั่งซ้ำได้', !add);
               draw(); price();
             });
           }).catch(fail);
@@ -1245,6 +1297,12 @@
           }
           if (!ls.length) { toast('ยังไม่มีสินค้าในบิล', true); return; }
           if (!cart.preview) { toast('คำนวณราคาไม่สำเร็จ ลองแก้จำนวนอีกครั้ง', true); return; }
+          if (isVan()) {     // ด่านสุดท้ายในเครื่อง: ใช้เกินของบนรถไม่ได้ (รวมของแถม) — หลังบ้านตรวจซ้ำอีกชั้น
+            var use = {}, short = '';
+            cart.preview.lines.forEach(function (l) { use[l.ProductCode] = (use[l.ProductCode] || 0) + num(l.QtyBase); });
+            Object.keys(use).forEach(function (c) { if (use[c] > canSell(c) + 1e-6) short = short || c; });
+            if (short) { toast('ขายไม่ได้ — ' + (S.catMap[short] || {}).NameTh + ' บนรถมีแค่ ' + qtyText(short, canSell(short)), true); return; }
+          }
           var bt = billTotals(cart.preview, party), total = money(bt.total), ref = newRef();
           var doc = isVan()
             ? { DocType: 'INV', PartyId: party.id, PaymentType: cart.pay, lines: ls }
@@ -1256,7 +1314,7 @@
                         items: cart.preview.lines.map(function (l) { return { ProductCode: l.ProductCode, ProductName: l.ProductName, Qty: l.Qty, Unit: l.Unit, QtyBase: l.QtyBase, UnitPrice: l.UnitPrice, DiscountType: l.DiscountType, DiscountValue: l.DiscountValue, DiscountAmount: l.DiscountAmount, PromoGroupId: l.PromoGroupId,
                                                                              LineTotal: l.LineTotal, IsFree: l.IsFree ? 'TRUE' : 'FALSE' }; }) };
           var msg = isVan() ? 'ออกบิลให้ <b>' + esc(party.name) + '</b> ยอด <b>' + total + '</b> บาท' :
-            'ส่งออเดอร์ของ <b>' + esc(party.name) + '</b> ยอด <b>' + total + '</b> บาท<br><span style="color:var(--red)">ยืนยันแล้วจะยกเลิกเองไม่ได้ ต้องให้แอดมินยกเลิก</span>';
+            'ส่งออเดอร์ของ <b>' + esc(party.name) + '</b> ยอด <b>' + total + '</b> บาท<br><span style="color:var(--red)">ยืนยันแล้วถ้าจะยกเลิก ต้องส่งคำขอให้แอดมินอนุมัติ</span>';
           confirmBox(isVan() ? 'ยืนยันออกบิล' : 'ยืนยันออเดอร์', msg, 'ยืนยัน').then(function (y) {
             if (!y) return;
             send('apiDocSave', [doc, { submit: true }], { ref: ref, kind: doc.DocType, local: local,
@@ -1270,9 +1328,10 @@
               S.stack = [{ name: 'home', params: {} }];
               S.view = isVan() ? { name: 'bill', params: { id: res.DocId, justSold: true } } : { name: 'bill', params: { id: res.DocId } };
               render();
-            }).catch(fail);
+            }).catch(function (e) { fail(e); if (e && ['ERR_STOCK_SHORT', 'ERR_VAN_CLOSED', 'ERR_VAN_NOT_CLOSED', 'ERR_COLLECT_FIRST'].indexOf(e.code) >= 0) render(); });
           });
         };
+        cart.items.forEach(function (i) { if (i.base > canSell(i.code)) i.base = canSell(i.code); });
         draw(); foot();
         if (p.repeat && !cart.items.length) { p.repeat = false; repeatLast(); }
         else if (cart.items.length) price();
@@ -1288,7 +1347,7 @@
     return '<div class="it" data-doc="' + esc(d.DocId) + '" style="background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px;margin-bottom:6px;cursor:pointer;color:var(--ink)">' +
       '<div class="between"><div class="b">' + esc(d.DocNo) + '</div><div class="b">' + money(d.NetTotal) + '</div></div>' +
       '<div class="muted small">' + esc(d.PartyId) + ' ' + esc(d.PartyName) + ' · ' + thDateTime(d.DocDate + (d.DocTime ? ' ' + d.DocTime : '')) + '</div>' +
-      '<div class="row" style="gap:6px;margin-top:4px">' + chip(STAT, d.Status) + (d.DocType === 'INV' && d.Status === 'APPROVED' ? chip(PAY, d.PaymentStatus || 'UNPAID') : '') + '</div></div>';
+      '<div class="row" style="gap:6px;margin-top:4px">' + chip(STAT, d.Status) + (d.DocType === 'INV' && d.Status === 'APPROVED' ? chip(PAY, d.PaymentStatus || 'UNPAID') : '') + (d.CancelReqStatus === 'PENDING' ? '<span class="chip a">รอแอดมินอนุมัติยกเลิก</span>' : '') + '</div></div>';
   }
   function bindDocRows() { $$('[data-doc]').forEach(function (b) { b.onclick = function () { go('bill', { id: b.getAttribute('data-doc') }); }; }); }
   VIEWS.bills = {
@@ -1306,7 +1365,7 @@
     shell: true, title: 'ออเดอร์เดือนนี้',
     render: function (el) {
       return docs({ docType: 'SO', dateFrom: monthStart(), dateTo: today() }).then(function (l) {
-        el.innerHTML = '<div class="muted small" style="margin-bottom:8px">ดูได้เฉพาะออเดอร์ของเดือนนี้ · ยกเลิกออเดอร์ได้ที่แอดมินเท่านั้น</div><div class="list">' +
+        el.innerHTML = '<div class="muted small" style="margin-bottom:8px">ดูได้เฉพาะออเดอร์ของเดือนนี้ · ขอยกเลิกได้โดยแตะที่ออเดอร์</div><div class="list">' +
           (l.map(docRow).join('') || '<div class="muted c">เดือนนี้ยังไม่มีออเดอร์</div>') + '</div>';
         bindDocRows();
       });
@@ -1351,7 +1410,10 @@
       return api('apiDocGet', p.id).then(function (r) {
         var d = r.doc, items = r.items || [];
         $('#title').textContent = d.DocNo === 'รอส่ง' ? (d.DocType === 'SO' ? 'ออเดอร์รอส่ง' : 'บิลรอส่ง') : d.DocNo;
-        var steps = d.DocType === 'SO'
+        var act = r.actions || {}, no = (r.approvals || []).filter(function (h) { return h.Action === 'CANCEL_NO'; }).pop();
+        var steps = d.DocType === 'RT'
+          ? [['ส่งใบรับคืน', true], ['บัญชีอนุมัติ / รับของเข้าสต็อก', d.Status === 'APPROVED'], ['ออกใบลดหนี้', (r.children || []).some(function (x) { return x.DocType === 'CN'; })]]
+          : d.DocType === 'SO'
           ? [['ส่งออเดอร์', true], ['แอดมินอนุมัติ', d.Status === 'APPROVED' || d.FulfillStatus], ['ออกใบกำกับ/ส่งของ', !!(r.children || []).length]]
           : [['ออกบิล', true], ['รับชำระจากร้าน', ['COLLECTING', 'PARTIAL', 'PAID'].indexOf(d.PaymentStatus) >= 0], ['บัญชียืนยันรับชำระ', d.PaymentStatus === 'PAID']];
         el.innerHTML = '<div class="card"><div class="between"><div class="b">' + esc(d.PartyName) + '</div>' + chip(STAT, d.Status) + '</div>' +
@@ -1365,7 +1427,7 @@
           var printed = num(d.ReceiptPrints);
           a += '<button class="btn pri block" id="prt" type="button">' + ic('print', 18) + ' ' + (printed ? 'พิมพ์ซ้ำ (สำเนา)' : 'พิมพ์บิล (ต้นฉบับ)') + '</button>' +
             '<p class="muted small c">' + (printed ? 'พิมพ์ไปแล้ว ' + printed + ' ครั้ง · พิมพ์ซ้ำได้ตามจำนวนที่แอดมินกำหนด' : 'ครั้งแรกพิมพ์เป็นต้นฉบับ') + '</p>';
-          if (!d.PaymentStatus || d.PaymentStatus === 'UNPAID') a += '<button class="btn grn block" id="col" type="button">รับชำระบิลนี้</button>';
+          if ((!d.PaymentStatus || d.PaymentStatus === 'UNPAID') && d.CancelReqStatus !== 'PENDING') a += '<button class="btn grn block" id="col" type="button">รับชำระบิลนี้</button>';
           if (d.PaymentStatus === 'COLLECTING') a += '<div class="ok">รับชำระแล้ว รอบัญชียืนยัน — ไม่ต้องทำอะไรเพิ่ม</div>';
         }
         if (d.Status === 'QUEUED' || d.Status === 'QERR') {
@@ -1378,7 +1440,13 @@
             else a += '<div class="ok">รับชำระแล้ว — จะส่งพร้อมบิลเมื่อมีสัญญาณ</div>';
           }
         }
-        $('#acts').innerHTML = a;
+        if (d.DocType === 'INV' && d.Status === 'APPROVED' && d.CancelReqStatus !== 'PENDING') a += '<button class="btn block" id="srt" type="button">ร้านขอคืนสินค้าจากบิลนี้</button>';
+        if (d.CancelReqStatus === 'PENDING' && d.Status !== 'CANCELLED') a += '<div class="hint">ส่งคำขอยกเลิกแล้ว รอแอดมินอนุมัติ<br>เหตุผล: ' + esc(d.CancelReqReason || '') + '</div>';
+        else if (d.CancelReqStatus === 'REJECTED' && d.Status !== 'CANCELLED') a += '<div class="warn">แอดมินไม่อนุมัติให้ยกเลิก' + (no && no.Reason ? ': ' + esc(no.Reason) : '') + '</div>';
+        if (act.cancelRequest) a += '<button class="btn red block" id="creq" type="button">' + (d.DocType === 'SO' ? 'ขอยกเลิกออเดอร์นี้' : d.DocType === 'INV' ? 'ขอยกเลิกบิลนี้' : 'ขอยกเลิกใบนี้') + '</button>';
+        $('#acts').innerHTML = '<div class="stack">' + a + '</div>';
+        if ($('#srt')) $('#srt').onclick = function () { go('shopReturn', { invId: d.DocId }); };
+        if ($('#creq')) $('#creq').onclick = function () { askCancel(d); };
         if ($('#obq')) $('#obq').onclick = function () { go('outbox'); };
         if ($('#tmp')) $('#tmp').onclick = function () {
           printHtml(slipHtml('ใบส่งสินค้า (ชั่วคราว) — ยังไม่ใช่ใบกำกับภาษี', ['สินค้า', 'จำนวน', 'เงิน'], items.map(function (i) {
@@ -1560,7 +1628,7 @@
             if (over.length) { toast('คืนเกินของที่มีบนรถ: ' + over.slice(0, 3).join(', '), true); return; }
             var doc = kind === 'VL' ? { DocType: 'VL', ToWarehouseId: wh, Reason: 'LOAD', lines: ls } : { DocType: 'VU', WarehouseId: wh, Reason: 'RETURN', lines: ls };
             doc.ClientRef = newRef();
-            send('apiDocSave', [doc, { submit: true }], { ref: doc.ClientRef, kind: kind, label: (kind === 'VL' ? 'ขอโหลดสินค้า ' : 'ขอคืนสินค้า ') + ls.length + ' รายการ' }).then(function (sr) {
+            send('apiDocSave', [doc, { submit: true }], { ref: doc.ClientRef, kind: kind, local: { items: ls.map(function (l) { return { ProductCode: l.ProductCode, QtyBase: baseOf(l.ProductCode, l.Unit, l.Qty) }; }) }, label: (kind === 'VL' ? 'ขอโหลดสินค้า ' : 'ขอคืนสินค้า ') + ls.length + ' รายการ' }).then(function (sr) {
               var r = sr.queued ? { DocNo: 'รอส่ง' } : sr.data;
               toast(sr.queued ? 'ไม่มีสัญญาณ — บันทึกคำขอไว้ในเครื่องแล้ว จะส่งให้เองเมื่อมีสัญญาณ' : 'ส่งคำขอ ' + r.DocNo + ' แล้ว รอแอดมินอนุมัติ');
               printHtml(slipHtml(kind === 'VL' ? 'ใบขอโหลดสินค้า' : 'ใบขอคืนสินค้า', ['สินค้า', 'จำนวน'], ls.map(function (l) {
@@ -1576,7 +1644,269 @@
   }
   VIEWS.loadReq = loadView('VL');
   VIEWS.returnReq = loadView('VU');
+  // ---------------------------------------------------------------- ปิดรถแวน: นับเงิน + นับของ แล้วส่งให้บัญชียืนยัน
+  function vanDay() { return isVan() ? api('apiVanDay').catch(function () { return null; }) : Promise.resolve(null); }
+  /** ขายได้ไหมตามสถานะปิดรถ: null = ขายได้ */
+  function vanBlock(v) {
+    if (!isVan() || !v) return null;
+    var t = today(), same = v.day === t;
+    if (same && v.unblocked) return null;
+    if (same && v.closedToday) return { kind: 'closed', text: 'ปิดรถของวันนี้แล้ว ขายต่อไม่ได้' };
+    if (!v.block) return null;
+    var old = localDocs('INV').filter(function (x) { return x.local.doc.DocDate < t; })[0];
+    var need = same ? v.needClose : (v.needClose || (v.openBills ? v.day : ''));                 // วันใหม่แต่ยังไม่มีสัญญาณ → ดูจากสถานะล่าสุดในเครื่อง
+    need = need || (old ? old.local.doc.DocDate : '');
+    return need ? { kind: 'need', text: 'ยังไม่ได้ปิดรถวันที่ ' + thDate(need) + ' ต้องปิดก่อนจึงจะขายได้' + (S.offline ? ' (ต้องมีสัญญาณ)' : '') } : null;
+  }
+  var VCST = { SUBMITTED: ['รอบัญชียืนยัน', 'a'], CONFIRMED: ['บัญชียืนยันแล้ว', 'g'], RETURNED: ['ส่งกลับให้นับใหม่', 'r'] };
   VIEWS.daySummary = {
+    shell: true, title: 'ปิดรถวันนี้',
+    render: function (el) {
+      if (obMine().length) {
+        el.innerHTML = '<div class="warn">ยังมีรายการในเครื่องที่ส่งไม่เสร็จ ' + obMine().length + ' รายการ ต้องส่งให้ครบก่อนปิดรถ</div><div style="height:10px"></div><button class="btn pri block" id="ob" type="button">ดูรายการรอส่ง</button>';
+        $('#ob').onclick = function () { go('outbox'); };
+        return;
+      }
+      return Promise.all([loadCatalog(), api('apiVanCloseData'), api('apiVanCloseList', {}), vanDay()]).then(function (r) {
+        var d = r[1], hist = (r[2].items || []).slice(0, 7), vd = r[3];
+        var histH = hist.length ? '<div class="sec">ใบปิดรถล่าสุด</div><div class="rows">' + hist.map(function (c) {
+          return '<button type="button" class="li" data-vc="' + esc(c.ClosingId) + '"><div class="grow"><b>' + thDate(c.CloseDate) + '</b><div class="muted small">เงินสด ' + money(c.CashSubmitted) + (c.CashDiff ? ' (ต่าง ' + money(c.CashDiff) + ')' : '') + ' · ' + (c.StockDiffs ? 'ของไม่ตรง ' + c.StockDiffs + ' รายการ' : 'ของตรง') + '</div></div>' + chip(VCST, c.Status) + '</button>';
+        }).join('') + '</div>' : '';
+        var bindH = function () { $$('[data-vc]').forEach(function (b) { b.onclick = function () { go('vcView', { id: b.getAttribute('data-vc') }); }; }); };
+        if (d.done) { el.innerHTML = '<div class="stack"><div class="ok">ส่งปิดรถวันที่ ' + thDate(d.date) + ' แล้ว</div>' + histH + '</div>'; bindH(); return; }
+        if (d.unpaid.length || d.cancelWait.length) {
+          el.innerHTML = '<div class="stack">' + (d.unpaid.length ? '<div class="warn">มีบิลที่ยังไม่ได้รับชำระ ' + d.unpaid.length + ' ใบ ต้องรับชำระให้ครบก่อนปิดรถ</div><button class="btn grn block" id="gc" type="button">ไปรับชำระ</button>' : '') +
+            (d.cancelWait.length ? '<div class="warn">บิล ' + d.cancelWait.map(function (x) { return esc(x.DocNo); }).join(', ') + ' รอแอดมินตัดสินเรื่องยกเลิก ต้องรอผลก่อนปิดรถ</div><button class="btn block" id="again" type="button">ตรวจผลอีกครั้ง</button>' : '') + histH + '</div>';
+          if ($('#gc')) $('#gc').onclick = function () { go('collectList'); };
+          if ($('#again')) $('#again').onclick = render;
+          bindH(); return;
+        }
+        // ที่นับไว้เก็บในเครื่อง ออกจากหน้านี้แล้วกลับมานับต่อได้
+        var dk = 'vc.' + myId() + '.' + d.warehouseId, st = jget(dk, null);
+        if (!st || st.date !== d.date || (vd && vd.returned && st.sent)) st = { date: d.date, ref: newRef(), cash: '', cashNote: '', note: '', n: {}, why: {}, extra: [] };
+        var save = function () { st.sent = false; jset(dk, st); };
+        var sys = {}; d.items.forEach(function (x) { sys[x.code] = x; });
+        st.extra = st.extra.filter(function (c) { return !sys[c]; });
+        var rows = function () { return d.items.concat(st.extra.map(function (c) { return { code: c, name: (S.catMap[c] || {}).NameTh || c, system: 0, extra: true }; })); };
+        var counted = function (c) { var o = st.n[c]; if (!o || !Object.keys(o).some(function (u) { return o[u] !== ''; })) return sys[c] && !sys[c].system ? 0 : null; return Object.keys(o).reduce(function (t, u) { return t + baseOf(c, u, Math.max(0, num(o[u]))); }, 0); };
+        var sg = function (n) { return (n > 0 ? 'เกิน ' : 'ขาด '); };
+        var pendT = [d.pending.RT ? 'ใบรับคืนจากร้าน ' + d.pending.RT + ' ใบ' : '', d.pending.VU ? 'ใบขอคืนคลัง ' + d.pending.VU + ' ใบ' : ''].filter(Boolean).join(' และ ');
+        el.innerHTML = '<div class="sell-pad"><div class="card"><div class="between"><div><div class="muted small">ปิดรถวันที่</div><div class="big">' + thDate(d.date) + '</div></div>' + (d.late ? '<span class="chip r">ปิดย้อนหลัง</span>' : '') + '</div>' +
+          '<div class="muted small">' + d.bills.length + ' บิล · ยอดขาย ' + money(d.sales) + ' บาท</div></div>' +
+          (vd && vd.returned ? '<div class="warn">บัญชีส่งกลับให้นับใหม่: ' + esc(vd.returned.reason) + '</div><div style="height:10px"></div>' : '') +
+          '<div class="card"><h3>1. นับเงิน</h3><div class="tot"><div><span class="muted">เงินสดที่ต้องมี</span><b>' + money(d.cash) + '</b></div><div><span class="muted">รับโอน / QR (ไม่ต้องนับ)</span><span>' + money(d.transfer) + '</span></div></div>' +
+          '<label class="f" style="margin-top:8px"><span>เงินสดที่นับได้จริง (บาท)</span><input class="input" id="cash" inputmode="decimal" placeholder="ไม่มีเงินสดใส่ 0" value="' + esc(st.cash) + '"></label><div id="cd"></div>' +
+          '<div id="cwb" class="hidden"><input class="input" id="cw" placeholder="เหตุผลที่เงินไม่ตรง" value="' + esc(st.cashNote) + '"></div></div>' +
+          '<div class="card"><h3>2. นับของบนรถ</h3>' + (pendT ? '<div class="hint" style="margin:0 0 8px">แยกของใน' + pendT + ' ที่รออนุมัติไว้ต่างหาก ไม่ต้องนับรวม</div>' : '') + '<div id="vl"></div>' +
+          '<button class="btn block" id="addx" type="button" style="margin-top:10px">+ เจอสินค้าที่ไม่มีในรายการ</button></div>' +
+          '<div class="card"><label class="f"><span>หมายเหตุถึงบัญชี (ถ้ามี)</span><input class="input" id="nt" value="' + esc(st.note) + '"></label></div>' + histH + '</div>' +
+          '<div class="sellbar"><div class="grow"><div class="b" id="b1"></div><div class="muted small" id="b2"></div></div><button class="btn pri" id="go" type="button">ส่งปิดรถ</button></div>';
+        bindH();
+        var bar = function () {
+          var l = rows(), left = l.filter(function (x) { return counted(x.code) === null; }).length, bad = l.filter(function (x) { var c = counted(x.code); return c !== null && Math.abs(c - x.system) > 1e-6; }).length;
+          $('#b1').textContent = left ? 'นับแล้ว ' + (l.length - left) + '/' + l.length : 'นับครบ ' + l.length + ' รายการ';
+          $('#b2').textContent = bad ? 'ไม่ตรง ' + bad + ' รายการ' : left ? 'นับให้ครบทุกรายการ' : 'ของตรงทั้งหมด';
+          var has = st.cash !== '', diff = r2(num(st.cash) - d.cash);
+          $('#cd').innerHTML = !has ? '' : diff ? '<div class="small t-r">' + sg(diff) + money(Math.abs(diff)) + ' บาท</div>' : '<div class="small t-g">เงินตรง</div>';
+          $('#cwb').classList.toggle('hidden', !has || !diff);
+        };
+        var stat = function (x) { var c = counted(x.code), df = c === null ? 0 : c - x.system; return c === null ? '<span class="muted">ยังไม่นับ</span>' : Math.abs(df) < 1e-6 ? '<span class="t-g">ตรง</span>' : '<span class="t-r">' + sg(df) + esc(qtyText(x.code, Math.abs(df))) + '</span>'; };
+        var upd = function (code) {
+          var x = rows().filter(function (y) { return y.code === code; })[0], row = $('[data-vr="' + code + '"]'), c = counted(code), bad = c !== null && Math.abs(c - x.system) > 1e-6;
+          $('.vs', row).innerHTML = stat(x); row.classList.toggle('bad', bad); $('.why', row).classList.toggle('hidden', !bad); save(); bar();
+        };
+        var draw = function () {
+          $('#vl').innerHTML = rows().map(function (x) {
+            var us = unitsOf(x.code), o = st.n[x.code] || {}, c = counted(x.code), bad = c !== null && Math.abs(c - x.system) > 1e-6;
+            var how = x.extra ? 'ไม่มีในระบบ' : [['ยกมา', x.opening], ['โหลด', x.loaded], ['ขาย', -x.sold], ['รับคืน', x.returned], ['คืนคลัง', -x.unloaded], ['ปรับ', x.adjusted]].filter(function (h) { return h[1]; })
+              .map(function (h) { return h[0] + ' ' + (h[1] < 0 ? '-' : '') + qtyText(x.code, Math.abs(h[1])); }).join(' · ');
+            return '<div class="vcrow' + (bad ? ' bad' : '') + '" data-vr="' + esc(x.code) + '"><div class="between" style="align-items:flex-start"><div class="grow"><b class="small">' + esc(x.name) + '</b><div class="muted small">' + esc(x.code) + ' · ' + esc(how) + '</div></div><div class="small r vs" style="white-space:nowrap">' + stat(x) + '</div></div>' +
+              '<div class="small">ต้องมี <b>' + esc(qtyText(x.code, x.system)) + '</b></div><div class="cnt">' + us.map(function (u) {
+                return '<label>' + esc(u.unit) + '<input class="input" inputmode="numeric" data-vn="' + esc(x.code) + '|' + esc(u.unit) + '" value="' + esc(o[u.unit] === undefined ? '' : o[u.unit]) + '" placeholder="-"></label>'; }).join('') +
+              '<button type="button" class="btn" data-ok="' + esc(x.code) + '">' + (x.extra ? 'ลบ' : 'นับแล้วตรง') + '</button></div>' +
+              '<input class="input why' + (bad ? '' : ' hidden') + '" data-vw="' + esc(x.code) + '" placeholder="เหตุผลที่ไม่ตรง" value="' + esc(st.why[x.code] || '') + '"></div>';
+          }).join('') || '<div class="empty-note">ไม่มีของบนรถ</div>';
+          $$('[data-vn]').forEach(function (i) { i.onfocus = function () { i.select(); }; i.oninput = function () { var a = i.getAttribute('data-vn').split('|'), v = i.value.replace(/[^0-9]/g, ''); if (v !== i.value) i.value = v; (st.n[a[0]] = st.n[a[0]] || {})[a[1]] = v; upd(a[0]); }; });
+          $$('[data-vw]').forEach(function (i) { i.oninput = function () { st.why[i.getAttribute('data-vw')] = i.value; save(); }; });
+          $$('[data-ok]').forEach(function (b) { b.onclick = function () {
+            var c = b.getAttribute('data-ok');
+            if (!sys[c]) { st.extra = st.extra.filter(function (e) { return e !== c; }); delete st.n[c]; delete st.why[c]; save(); draw(); return; }
+            st.n[c] = {}; unitsOf(c).forEach(function (u) { st.n[c][u.unit] = '0'; }); splitBase(c, sys[c].system).forEach(function (q) { st.n[c][q.unit] = String(q.qty); });
+            $$('[data-vn^="' + c + '|"]').forEach(function (i) { i.value = st.n[c][i.getAttribute('data-vn').split('|')[1]]; }); upd(c);
+          }; });
+          bar();
+        };
+        $('#cash').oninput = function () { st.cash = this.value.replace(/[^0-9.]/g, ''); if (this.value !== st.cash) this.value = st.cash; save(); bar(); };
+        $('#cw').oninput = function () { st.cashNote = this.value; save(); };
+        $('#nt').oninput = function () { st.note = this.value; save(); };
+        $('#addx').onclick = function () {
+          modal('<h3>เจอสินค้าที่ไม่มีในรายการ</h3><input class="input" id="xq" placeholder="ค้นหารหัส หรือชื่อสินค้า"><div id="xl" class="rows" style="margin-top:8px;max-height:50vh;overflow:auto"></div><button class="btn block" data-close type="button">ปิด</button>', function (bg, close) {
+            var f = function () {
+              var k = $('#xq', bg).value.trim().toLowerCase();
+              $('#xl', bg).innerHTML = S.cat.filter(function (x) { return !sys[x.ProductCode] && st.extra.indexOf(x.ProductCode) < 0 && k && (x.ProductCode + ' ' + x.NameTh).toLowerCase().indexOf(k) >= 0; }).slice(0, 20)
+                .map(function (x) { return '<button type="button" class="li" data-x="' + esc(x.ProductCode) + '"><div class="grow"><b class="small">' + esc(x.NameTh) + '</b><div class="muted small">' + esc(x.ProductCode) + '</div></div></button>'; }).join('') || '<div class="muted small">' + (k ? 'ไม่พบสินค้า' : 'พิมพ์เพื่อค้นหา') + '</div>';
+              $$('[data-x]', bg).forEach(function (b) { b.onclick = function () { st.extra.push(b.getAttribute('data-x')); save(); close(); draw(); var e = $('[data-vr="' + b.getAttribute('data-x') + '"]'); if (e) e.scrollIntoView({ block: 'center' }); }; });
+            };
+            $('#xq', bg).oninput = debounce(f, 120); f();
+          });
+        };
+        $('#go').onclick = function () {
+          var l = rows(), miss = l.filter(function (x) { return counted(x.code) === null; })[0], jump = function (c) { var e = $('[data-vr="' + c + '"]'); if (e) e.scrollIntoView({ block: 'center' }); };
+          if (st.cash === '' || !isFinite(Number(st.cash))) { toast(ERR.ERR_VC_CASH, true); $('#cash').focus(); return; }
+          var cdiff = r2(num(st.cash) - d.cash);
+          if (cdiff && !st.cashNote.trim()) { toast('ใส่เหตุผลที่เงินไม่ตรง', true); $('#cw').focus(); return; }
+          if (miss) { toast('ยังไม่ได้นับ ' + miss.name, true); jump(miss.code); return; }
+          var bad = l.filter(function (x) { return Math.abs(counted(x.code) - x.system) > 1e-6; }), noWhy = bad.filter(function (x) { return !(st.why[x.code] || '').trim(); })[0];
+          if (noWhy) { toast('ใส่เหตุผลที่ไม่ตรง: ' + noWhy.name, true); jump(noWhy.code); return; }
+          confirmBox('ส่งปิดรถวันที่ ' + thDate(d.date), 'เงินสด <b>' + money(st.cash) + '</b> บาท' + (cdiff ? ' <span class="t-r">(' + sg(cdiff) + money(Math.abs(cdiff)) + ')</span>' : ' (ตรง)') + '<br>ของ ' + l.length + ' รายการ ' + (bad.length ? '<span class="t-r">ไม่ตรง ' + bad.length + ' รายการ</span>' : '(ตรงทั้งหมด)') +
+            (d.late ? '' : '<br><span style="color:var(--red)">ส่งแล้ววันนี้จะขายต่อไม่ได้</span>'), 'ส่งปิดรถ').then(function (y) {
+            if (!y) return;
+            $('#go').disabled = true;
+            api('apiVanCloseSubmit', { ClientRef: st.ref, date: d.date, cash: num(st.cash), cashNote: st.cashNote, note: st.note,
+              items: l.map(function (x) { return { code: x.code, system: x.system, counted: counted(x.code), reason: st.why[x.code] || '' }; }) }).then(function (res) {
+              LS.del(dk); toast('ส่งปิดรถแล้ว รอบัญชียืนยัน'); S.stack = [{ name: 'home', params: {} }]; S.view = { name: 'vcView', params: { id: res.ClosingId } }; render();
+            }).catch(function (e) { fail(e); if ($('#go')) $('#go').disabled = false; if (e && ['ERR_VC_CHANGED', 'ERR_VC_ALREADY', 'ERR_COLLECT_FIRST', 'ERR_VC_CANCEL_WAIT'].indexOf(e.code) >= 0) render(); });
+          });
+        };
+        draw();
+      }).catch(function (e) {
+        if (e && e.code === 'ERR_NETWORK') { el.innerHTML = '<div class="warn">ปิดรถต้องมีสัญญาณ เพราะต้องเทียบกับยอดล่าสุดในระบบ</div><div style="height:10px"></div><button class="btn block" id="ds" type="button">ดูสรุปยอดขายวันนี้ (ข้อมูลในเครื่อง)</button>'; $('#ds').onclick = function () { go('daySales'); }; return; }
+        if (e && e.code === 'ERR_NOT_ALLOWED') return VIEWS.daySales.render(el, {});      // หลังบ้านยังเป็นเวอร์ชันก่อน
+        throw e;
+      });
+    }
+  };
+  VIEWS.vcView = {
+    shell: true, title: 'ใบปิดรถ',
+    render: function (el, p) {
+      return Promise.all([loadCatalog(), api('apiVanCloseGet', p.id)]).then(function (r) {
+        var g = r[1], h = g.head, df = function (x) { return x.Diff ? '<span class="t-r">' + (x.Diff > 0 ? '+' : '-') + esc(qtyText(x.code, Math.abs(x.Diff))) + '</span>' : '<span class="t-g">ตรง</span>'; };
+        el.innerHTML = '<div class="stack"><div class="card"><div class="between"><div><div class="muted small">ปิดรถวันที่</div><div class="big">' + thDate(h.CloseDate) + '</div></div>' + chip(VCST, h.Status) + '</div>' + (h.ConfirmNote ? '<div class="small">บัญชี: ' + esc(h.ConfirmNote) + '</div>' : '') + '</div>' +
+          '<div class="card tot"><div><span class="muted">ยอดขาย ' + h.BillCount + ' บิล</span><span>' + money(h.TotalSales) + '</span></div><div><span class="muted">รับโอน / QR</span><span>' + money(h.TransferSales) + '</span></div><div><span class="muted">เงินสดตามระบบ</span><span>' + money(h.CashSales) + '</span></div>' +
+          '<div class="grand"><span>เงินสดที่ส่ง</span><span>' + money(h.CashSubmitted) + '</span></div>' + (h.CashDiff ? '<div class="t-r"><span>' + (h.CashDiff > 0 ? 'เงินเกิน' : 'เงินขาด') + ' · ' + esc(h.CashNote) + '</span><span>' + money(Math.abs(h.CashDiff)) + '</span></div>' : '') + '</div>' +
+          '<div class="card"><h3>ของบนรถ</h3>' + (g.items.map(function (x) { return '<div class="vcrow"><div class="between"><b class="small grow">' + esc(x.name) + '</b><span class="small">' + df(x) + '</span></div><div class="muted small">นับได้ ' + esc(qtyText(x.code, x.CountedQty)) + ' / ต้องมี ' + esc(qtyText(x.code, x.SystemQty)) + (x.reason ? ' · ' + esc(x.reason) : '') + '</div></div>'; }).join('') || '<div class="muted small">ไม่มีของบนรถ</div>') + '</div>' +
+          '<button class="btn pri block" id="pr" type="button">' + ic('print', 18) + ' พิมพ์ใบปิดรถ</button></div>';
+        $('#pr').onclick = function () {
+          printHtml(slipHtml('ใบปิดรถประจำวัน ' + thDate(h.CloseDate), ['รายการ', 'ยอด'], [['ยอดขาย ' + h.BillCount + ' บิล', money(h.TotalSales)], ['รับโอน / QR', money(h.TransferSales)], ['เงินสดตามระบบ', money(h.CashSales)], ['<b>เงินสดที่ส่ง</b>', '<b>' + money(h.CashSubmitted) + '</b>']]
+            .concat(h.CashDiff ? [[(h.CashDiff > 0 ? 'เงินเกิน: ' : 'เงินขาด: ') + esc(h.CashNote), money(Math.abs(h.CashDiff))]] : []).concat([['<b>ของบนรถ</b>', '<b>นับได้</b>']])
+            .concat(g.items.map(function (x) { return [esc(x.code) + ' ' + esc(x.name) + (x.Diff ? '<br><b>' + (x.Diff > 0 ? 'เกิน ' : 'ขาด ') + esc(qtyText(x.code, Math.abs(x.Diff))) + '</b> ' + esc(x.reason) : ''), esc(qtyText(x.code, x.CountedQty))]; }))
+            .concat([['&nbsp;', ''], ['ผู้รับเงิน (บัญชี) ........................', '']]), h.ClosingId), 'close_' + h.CloseDate);
+        };
+      });
+    }
+  };
+
+  // ---------------------------------------------------------------- ขอยกเลิกเอกสาร
+  function askCancel(d) {
+    var why = d.DocType === 'SO' ? ['ร้านเปลี่ยนใจ', 'คีย์จำนวนหรือสินค้าผิด', 'คีย์ผิดร้าน', 'ออเดอร์ซ้ำ'] : ['คีย์จำนวนหรือสินค้าผิด', 'คีย์ผิดร้าน', 'ร้านไม่รับของ', 'บิลซ้ำ'];
+    modal('<h3>ขอยกเลิก ' + esc(d.DocNo) + '</h3><div class="muted small" style="margin-bottom:8px">' + esc(d.PartyName || '') + (num(d.NetTotal) ? ' · ' + money(d.NetTotal) + ' บาท' : '') + '<br>ระบบจะส่งให้แอดมินอนุมัติก่อน เอกสารยังใช้อยู่จนกว่าจะอนุมัติ</div>' +
+      '<div class="chips" style="margin-bottom:8px">' + why.map(function (w) { return '<button type="button" class="chipb" data-w="' + esc(w) + '">' + esc(w) + '</button>'; }).join('') + '</div><input class="input" id="cwhy" placeholder="เหตุผลที่ขอยกเลิก" maxlength="300"><div style="height:12px"></div>' +
+      '<div class="btns"><button class="btn" data-close type="button">ปิด</button><button class="btn pri" id="cgo" type="button">ส่งคำขอ</button></div>', function (bg, close) {
+      $$('[data-w]', bg).forEach(function (b) { b.onclick = function () { $('#cwhy', bg).value = b.getAttribute('data-w'); $$('[data-w]', bg).forEach(function (x) { x.classList.toggle('on', x === b); }); }; });
+      $('#cgo', bg).onclick = function () {
+        var w = $('#cwhy', bg).value.trim();
+        if (!w) { toast('กรุณาใส่เหตุผล', true); return; }
+        this.disabled = true; var btn = this;
+        api('apiCancelRequest', d.DocId, w).then(function () { close(); toast('ส่งคำขอยกเลิกแล้ว รอแอดมินอนุมัติ'); render(); }).catch(function (e) { btn.disabled = false; fail(e); });
+      };
+    });
+  }
+
+  // ---------------------------------------------------------------- บิลค้างชำระรายใบ (ดูอย่างเดียว)
+  function unpaidRow(b) {
+    return '<div class="it li" data-doc="' + esc(b.DocId) + '" style="cursor:pointer"><div class="grow"><b class="small">' + esc(b.DocNo) + '</b><div class="muted small">บิล ' + thDate(b.DocDate) + (b.DueDate ? ' · ครบกำหนด ' + thDate(b.DueDate) : '') + '</div>' +
+      '<div class="chips" style="margin-top:3px">' + (b.Overdue > 0 ? '<span class="chip r">เกินกำหนด ' + b.Overdue + ' วัน</span>' : '<span class="chip g">ยังไม่ครบกำหนด</span>') + (b.Waiting ? '<span class="chip a">รอบัญชียืนยัน ' + money(b.Waiting) + '</span>' : '') + (b.Paid ? '<span class="chip">จ่ายแล้ว ' + money(b.Paid) + '</span>' : '') + '</div></div><b>' + money(b.Remain) + '</b></div>';
+  }
+  VIEWS.unpaid = {
+    shell: true, title: 'บิลค้างชำระ',
+    render: function (el) {
+      var od = false;
+      return api('apiMyUnpaid', '').then(function (u) {
+        el.innerHTML = '<div class="stack"><div class="hero sm"><div class="lbl">ค้างชำระทั้งหมด ' + u.bills.length + ' บิล</div><div class="amt">฿' + money(u.total) + '</div><div class="lbl">' + (u.overdue ? 'เกินกำหนดแล้ว ฿' + money(u.overdue) : 'ยังไม่มีบิลเกินกำหนด') + (u.credit ? ' · ใบลดหนี้รอหัก ฿' + money(u.credit) : '') + '</div></div>' +
+          '<div class="sticky"><div class="sbox">' + ic('search', 18) + '<input class="input" id="uq" placeholder="ค้นหาร้าน หรือเลขที่บิล"></div><div class="chips" style="margin-top:6px"><button type="button" class="chipb on" data-o="">ทั้งหมด</button><button type="button" class="chipb" data-o="1">เกินกำหนด</button></div></div><div id="ul"></div>' +
+          '<div class="muted small c">ดูอย่างเดียว · ยอดลดเมื่อบัญชียืนยันรับชำระ</div></div>';
+        var draw = function () {
+          var k = $('#uq').value.trim().toLowerCase(), by = {}, order = [];
+          u.bills.forEach(function (b) { if ((od && !(b.Overdue > 0)) || (k && (b.PartyId + ' ' + b.PartyName + ' ' + b.DocNo).toLowerCase().indexOf(k) < 0)) return; if (!by[b.PartyId]) { by[b.PartyId] = []; order.push(b.PartyId); } by[b.PartyId].push(b); });
+          $('#ul').innerHTML = order.map(function (id) { var l = by[id]; return '<div class="sec between"><span class="grow">' + esc(l[0].PartyName) + '</span><span>' + money(l.reduce(function (s, b) { return s + b.Remain; }, 0)) + '</span></div>' + l.map(unpaidRow).join(''); }).join('') || '<div class="empty-note">' + (u.bills.length ? 'ไม่พบบิล' : 'ไม่มีบิลค้างชำระ') + '</div>';
+          bindDocRows();
+        };
+        $('#uq').oninput = debounce(draw, 120);
+        $$('[data-o]').forEach(function (b) { b.onclick = function () { od = !!b.getAttribute('data-o'); $$('[data-o]').forEach(function (x) { x.classList.toggle('on', x === b); }); draw(); }; });
+        draw();
+      });
+    }
+  };
+
+  // ---------------------------------------------------------------- รับคืนสินค้าจากร้าน (อ้างอิงบิลเสมอ → บัญชีอนุมัติ)
+  VIEWS.returns = {
+    shell: true, title: 'รับคืนสินค้าจากร้าน',
+    render: function (el) {
+      var f = new Date(); f.setDate(f.getDate() - 60);
+      return docs({ docType: 'RT', dateFrom: ymd(f), dateTo: today() }).then(function (l) {
+        el.innerHTML = '<div class="stack"><div class="hint">เลือกร้าน → กด "รับคืนสินค้าจากร้านนี้" → เลือกบิลที่ร้านซื้อไป แล้วใส่จำนวนที่คืน</div><button class="btn pri block" id="pk" type="button">เลือกร้านที่จะรับคืน</button>' +
+          '<div class="sec">ใบรับคืน 60 วันล่าสุด</div><div class="list">' + (l.map(docRow).join('') || '<div class="muted c">ยังไม่มีใบรับคืน</div>') + '</div></div>';
+        $('#pk').onclick = function () { go('customers'); };
+        bindDocRows();
+      });
+    }
+  };
+  VIEWS.shopReturn = {
+    shell: true, title: 'รับคืนสินค้าจากร้าน',
+    render: function (el, p) {
+      if (!p.invId) {
+        var f = new Date(); f.setDate(f.getDate() - 180);
+        return docs({ docType: 'INV', partyId: p.party, status: 'APPROVED', dateFrom: ymd(f), dateTo: today() }).then(function (l) {
+          l = l.filter(function (d) { return d.Status === 'APPROVED'; });
+          el.innerHTML = '<div class="stack"><div class="card"><div class="muted small">รับคืนจาก</div><div class="b">' + esc(p.name || p.party) + '</div></div><div class="sec">เลือกบิลที่ร้านซื้อไป</div><div class="rows">' + (l.map(function (d) {
+            return '<button type="button" class="li" data-b="' + esc(d.DocId) + '"><div class="grow"><b class="small">' + esc(d.DocNo) + '</b><div class="muted small">' + thDate(d.DocDate) + '</div></div><b>' + money(d.NetTotal) + '</b><span class="chev">' + ic('chev', 18) + '</span></button>';
+          }).join('') || '<div class="empty-note">ร้านนี้ไม่มีบิลใน 180 วันล่าสุด<br><span class="small">ถ้าเป็นบิลเก่ากว่านั้น ให้แจ้งบัญชีทำใบรับคืนที่หลังบ้าน</span></div>') + '</div></div>';
+          $$('[data-b]').forEach(function (b) { b.onclick = function () { go('shopReturn', { invId: b.getAttribute('data-b') }); }; });
+        });
+      }
+      return Promise.all([loadCatalog(), loadLookups(), api('apiReturnLines', p.invId)]).then(function (r) {
+        var g = r[2], why = ((r[1].lists || {}).RT_REASON || []), st = { q: {}, cond: 'GOOD', ref: newRef() };
+        var lines = g.lines.filter(function (l) { return l.RemainBase > 0; });
+        if (!lines.length) { el.innerHTML = '<div class="hint">บิล ' + esc(g.DocNo) + ' คืนครบทุกรายการแล้ว</div>'; return; }
+        var unitsL = function (l) { var u = unitsOf(l.ProductCode); return u.length ? u : [{ unit: l.Unit, f: l.UnitFactor }]; };
+        var baseL = function (l) { var o = st.q[l.LineId] || {}; return unitsL(l).reduce(function (t, u) { return t + num(o[u.unit]) * u.f; }, 0); };
+        el.innerHTML = '<div class="sell-pad"><div class="card"><div class="b">' + esc(g.PartyName) + '</div><div class="muted small">บิล ' + esc(g.DocNo) + ' · ' + thDate(g.DocDate) + '</div></div>' +
+          '<div class="card"><h3>สภาพสินค้า</h3><div class="seg" id="cd">' + [['GOOD', 'ดี ขายต่อได้'], ['DAMAGED', 'ชำรุด / หมดอายุ']].map(function (o) { return '<button type="button" data-c="' + o[0] + '" class="' + (st.cond === o[0] ? 'on' : '') + '">' + o[1] + '</button>'; }).join('') + '</div>' +
+          '<div class="muted small" style="margin-top:6px">ถ้ามีทั้งสองสภาพ ให้ทำแยกเป็น 2 ใบ</div>' +
+          '<label class="f" style="margin-top:10px"><span>สาเหตุ</span><select class="input" id="why"><option value="">— เลือกสาเหตุ —</option>' + why.map(function (w) { return '<option value="' + esc(w.code) + '">' + esc(w.nameTh) + '</option>'; }).join('') + '</select></label>' +
+          '<label class="f"><span>หมายเหตุ (ถ้ามี)</span><input class="input" id="nt"></label></div><div class="ldl">' + lines.map(function (l) {
+            return '<div class="ldr" data-row="' + esc(l.LineId) + '"><div class="ldn"><div class="b small">' + esc(l.ProductName) + (l.IsFree ? ' <span class="chip g">ของแถม</span>' : '') + '</div><div class="muted small">คืนได้อีก ' + esc(qtyText(l.ProductCode, l.RemainBase)) + '</div></div><div class="ldu">' + unitsL(l).filter(function (u) { return u.f <= l.RemainBase; }).map(function (u) {
+              return '<div class="ldq"><span class="muted small">' + esc(u.unit) + '</span><div class="qty"><button type="button" data-st="' + esc(l.LineId) + '|' + esc(u.unit) + '|-1" aria-label="ลด">−</button><input class="input" inputmode="numeric" placeholder="0" data-u="' + esc(l.LineId) + '|' + esc(u.unit) + '"><button type="button" class="plus" data-st="' + esc(l.LineId) + '|' + esc(u.unit) + '|1" aria-label="เพิ่ม">+</button></div></div>'; }).join('') + '</div></div>';
+          }).join('') + '</div></div><div class="sellbar"><div class="grow"><div class="b" id="rs"></div><div class="muted small">บัญชีอนุมัติก่อน ของจึงเข้าสต็อก</div></div><button class="btn pri" id="go" type="button">ส่งใบรับคืน</button></div>';
+        var find = function (id) { return lines.filter(function (l) { return String(l.LineId) === id; })[0]; };
+        var bar = function () { var n = lines.filter(function (l) { return baseL(l) > 0; }), v = n.reduce(function (t, l) { return t + baseL(l) * l.NetBase; }, 0); $('#rs').textContent = n.length ? n.length + ' รายการ · ประมาณ ฿' + money(v) : 'ยังไม่ได้ใส่จำนวน'; };
+        var setQ = function (id, u, v) {
+          var l = find(id), o = st.q[id] = st.q[id] || {}, old = num(o[u]); o[u] = Math.max(0, Math.floor(num(v)));
+          if (baseL(l) > l.RemainBase + 1e-6) { o[u] = old; var f0 = unitsL(l).filter(function (x) { return x.unit === u; })[0].f; o[u] = Math.max(0, Math.floor((l.RemainBase - (baseL(l) - old * f0)) / f0)); toast('คืนได้อีกไม่เกิน ' + qtyText(l.ProductCode, l.RemainBase), true); }
+          $('[data-u="' + id + '|' + u + '"]').value = o[u] || ''; $('[data-row="' + id + '"]').classList.toggle('on', baseL(l) > 0); bar();
+        };
+        $$('[data-c]').forEach(function (b) { b.onclick = function () { st.cond = b.getAttribute('data-c'); $$('[data-c]').forEach(function (x) { x.classList.toggle('on', x === b); }); }; });
+        $$('[data-st]').forEach(function (b) { b.onclick = function () { var a = b.getAttribute('data-st').split('|'); setQ(a[0], a[1], num((st.q[a[0]] || {})[a[1]]) + num(a[2])); }; });
+        $$('[data-u]').forEach(function (i) { i.onfocus = function () { i.select(); }; i.onchange = function () { var a = i.getAttribute('data-u').split('|'); setQ(a[0], a[1], i.value); }; });
+        bar();
+        $('#go').onclick = function () {
+          var out = [];
+          lines.forEach(function (l) { unitsL(l).forEach(function (u) { var q = num((st.q[l.LineId] || {})[u.unit]); if (q > 0) out.push({ ProductCode: l.ProductCode, Unit: u.unit, Qty: q, RefLineId: l.LineId, ItemCondition: st.cond }); }); });
+          if (!out.length) { toast('ยังไม่ได้ใส่จำนวนที่คืน', true); return; }
+          if (!$('#why').value) { toast('กรุณาเลือกสาเหตุ', true); $('#why').focus(); return; }
+          confirmBox('ส่งใบรับคืน', 'รับของคืนจาก <b>' + esc(g.PartyName) + '</b><br>' + esc($('#rs').textContent) + '<br>นับของต่อหน้าร้านแล้วใช่ไหม', 'ส่งใบรับคืน').then(function (y) {
+            if (!y) return;
+            $('#go').disabled = true;
+            api('apiDocSave', { DocType: 'RT', PartyId: g.PartyId, RefDocIds: g.DocId, Reason: $('#why').value, Note: $('#nt').value, ClientRef: st.ref, lines: out }, { submit: true }).then(function (d) {
+              toast('ส่งใบรับคืน ' + d.DocNo + ' แล้ว รอบัญชีอนุมัติ'); S.stack = [{ name: 'home', params: {} }]; S.view = { name: 'bill', params: { id: d.DocId } }; render();
+            }).catch(function (e) { if ($('#go')) $('#go').disabled = false; fail(e); });
+          });
+        };
+      });
+    }
+  };
+
+  VIEWS.daySales = {
     shell: true, title: 'สรุปยอดขายวันนี้',
     render: function (el) {
       return Promise.all([docs({ docType: 'INV', dateFrom: today(), dateTo: today() }), docs({ docType: 'CL', dateFrom: today(), dateTo: today() })]).then(function (r) {
@@ -1772,7 +2102,7 @@
     // เตรียมข้อมูลไว้ในเครื่อง (ใช้ตอนไม่มีสัญญาณ) แล้วส่งรายการที่ค้าง
     var u = S.boot.user, jobs = [function () { return loadCatalog(true); }, function () { return loadParties(true); }, loadLookups,
       function () { return isVan() && u.VanWarehouseId ? api('apiStockOnHand', u.VanWarehouseId) : null; },
-      function () { return isVan() ? api('apiCollectPending') : null; }, loadGeo];
+      function () { return isVan() ? api('apiCollectPending') : null; }, vanDay, loadGeo];
     var i = 0, nextJob = function () {
       if (i >= jobs.length || S.offline || !S.token) return flush();
       return Promise.resolve().then(jobs[i++]).catch(function () { }).then(nextJob);
