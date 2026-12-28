@@ -20,7 +20,7 @@
   var $$ = function (s, el) { return Array.prototype.slice.call((el || document).querySelectorAll(s)); };
   function esc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function num(v) { var n = parseFloat(v); return isFinite(n) ? n : 0; }
-  function r2(n) { return Math.round((num(n) + 1e-9) * 100) / 100; }
+  function r2(n) { var x = num(n), v = Math.abs(x) * 100, r = Math.round(v + v * 1e-14) / 100; return x < 0 && r ? -r : r; }
   function money0(n) { return Math.round(num(n)).toLocaleString('th-TH'); }
   function money(n) { return num(n).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
   function qfmt(n) { n = num(n); return Number.isInteger(n) ? String(n) : n.toFixed(2).replace(/0+$/, '').replace(/\.$/, ''); }
@@ -381,8 +381,8 @@
   /*PRICE_LOCAL_START*/
   function priceLocal(lines, channel, catMap, promo, rule) {      // rule 'UNIT2' = ปัดราคาต่อหน่วย 2 ตำแหน่งก่อนคูณ (หลังบ้านปี 2570) · ว่าง = แบบเดิม
     var N = function (n) { n = Number(n); return isFinite(n) ? n : 0; };
-    var R2 = function (n) { return Math.round((N(n) + Number.EPSILON) * 100) / 100; };
-    var RT = function (n, d) { var f = Math.pow(10, d); return Math.round((N(n) + Number.EPSILON) * f) / f; };
+    var R2 = function (n) { var x = N(n), v = Math.abs(x) * 100, r = Math.round(v + v * 1e-14) / 100; return x < 0 && r ? -r : r; };
+    var RT = function (n, d) { var f = Math.pow(10, d); var x = N(n), v = Math.abs(x) * f, r = Math.round(v + v * 1e-14) / f; return x < 0 && r ? -r : r; };
     var B = function (v) { if (v === true) return true; var t = String(v).toUpperCase(); return t === 'TRUE' || t === '1' || t === 'YES' || t === 'Y'; };
     var groupOf = (promo && promo.groupOf) || {}, pg = (promo && promo.groups) || {};
     var out = [];
@@ -428,7 +428,7 @@
   /*PRICE_LOCAL_END*/
   /** ยอดท้ายบิลแบบเดียวกับหลังบ้าน: ส่วนลดประจำร้าน + VAT */
   function billTotals(pv, party) {
-    var R2 = function (n) { return Math.round((num(n) + Number.EPSILON) * 100) / 100; };
+    var R2 = function (n) { var x = num(n), v = Math.abs(x) * 100, r = Math.round(v + v * 1e-14) / 100; return x < 0 && r ? -r : r; };
     var sub = 0, ld = 0, after = 0;
     (pv && pv.lines || []).forEach(function (l) { sub += num(l.GrossAmount); ld += num(l.DiscountAmount); after += num(l.LineTotal); });
     sub = R2(sub); ld = R2(ld); after = R2(after);
