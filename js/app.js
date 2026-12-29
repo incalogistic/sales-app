@@ -1,7 +1,7 @@
 /* INCA LOGISTIC SALES — แอปพนักงานขาย (แวนเซลล์ / พรีเซลล์) เชื่อมกับระบบ DMS
  * ทุกข้อมูลอ่าน/เขียนผ่าน Web App ของ DMS (POST {fn, args})
  * ไฟล์เดียว ไม่ใช้ไลบรารีภายนอก */
-/*APPV:25*/
+/*APPV:26*/
 (function () {
   'use strict';
 
@@ -92,7 +92,7 @@
   // ---------------------------------------------------------------- API
   /* ระบบหลังบ้านตอบครั้งละ 2-3 วินาที → หน้าจอใช้ข้อมูลในเครื่องก่อน (quick) แล้วถามของใหม่เบื้องหลัง ถ้าต่างจากเดิมค่อยวาดใหม่
    * ใช้ของในเครื่องเฉพาะที่ได้มาวันนี้ และได้มาหลังการบันทึกครั้งล่าสุด · การบันทึกทุกอย่างหลังบ้านตรวจซ้ำเสมอ */
-  var READ_FNS = { apiLogin: 1, apiPing: 1, apiLogo: 1, apiAppFind: 1, apiMe: 1, apiLogout: 1, apiVanCloseData: 1, apiVanCloseList: 1, apiVanCloseGet: 1, apiReturnLines: 1, apiVanKit: 1 };
+  var READ_FNS = { apiLogin: 1, apiPing: 1, apiLogo: 1, apiAppFind: 1, apiMe: 1, apiLogout: 1, apiVanCloseData: 1, apiVanCloseList: 1, apiVanCloseGet: 1, apiReturnLines: 1, apiVanKit: 1, apiVanNo: 1 };
   var NO_STOCK = { apiCollectionSave: 1, apiDocUpload: 1, apiCustomerSave: 1, apiCustomerSetGps: 1, apiCustomerPhotoUpload: 1, apiDocPrintHtml: 1, apiDocPrinted: 1 };   // บันทึกที่ไม่กระทบสต็อก
   var WG = 0, INFL = {}, RID = 0, lastTap = 0;
   function api(fn) { return call(fn, Array.prototype.slice.call(arguments, 1), false); }
@@ -392,6 +392,51 @@
   /** บิลไม่ได้ถูกบันทึก → คืนเลข (เฉพาะเลขล่าสุด) เลขจะได้ไม่ขาด */
   function freeNo(no) { var x = noParts(no); if (x && num(LS.get(x.k)) === x.n && x.n > num(x.s.last)) LS.set(x.k, String(x.n - 1)); }
   function seenNo(no) { var x = noParts(no); if (x && x.n > num(LS.get(x.k))) LS.set(x.k, String(x.n)); }
+  // แอดมินออกบิลของรถคันนี้จากหลังบ้าน → ขอเลขถัดไปจากเครื่องนี้ (เครื่องนี้กันเลขไว้ก่อนแล้วจึงส่ง เลขจึงไม่ซ้ำกับบิลที่ขายตอนไม่มีสัญญาณ)
+  var VNO = { busy: false };
+  function giveKey() { return 'give.' + myId(); }
+  function vanNoBeat() {
+    var k = kit();
+    if (VNO.busy || !k || !k.d.mine || !S.token || navigator.onLine === false) return Promise.resolve();
+    VNO.busy = true;
+    var gk = giveKey(), last = {};
+    Object.keys(k.d.months).forEach(function (m) { ['inv', 'sp'].forEach(function (x) { var s = k.d.months[m][x]; if (s) last[s.prefix] = num(LS.get('no.' + s.prefix)); }); });
+    var one = function (again) {
+      return call('apiVanNo', [{ device: devId(), give: jget(gk, []), last: last }], true).then(function (r) {
+        if (!r) return;
+        var got = r.got || [];
+        if (got.length) jset(gk, jget(gk, []).filter(function (x) { return got.indexOf(x) < 0; }));
+        if (!r.mine) return kitLoad().then(function (n) { if (n && !n.d.mine && S.view.name === 'sell') render(); });
+        (r.back || []).forEach(backNo);
+        var more = false;
+        (r.ask || []).forEach(function (a) {
+          if (jget(gk, []).some(function (x) { return x.indexOf(a.prefix) === 0; })) { more = true; return; }
+          if (giveNo(a)) more = true;
+        });
+        if (more && again) return one(again - 1);
+      });
+    };
+    return one(2).catch(function () { }).then(function () { VNO.busy = false; });
+  }
+  /** กันเลขถัดไปไว้ให้หลังบ้าน (เขียนลงเครื่องให้ครบก่อนส่ง) */
+  function giveNo(a) {
+    var x = noParts(a.prefix + '001');
+    if (!x) { kitLoad().catch(function () { }); return false; }                              // เดือนใหม่ที่เครื่องยังไม่รู้จัก → โหลดชุดเลขก่อน
+    var was = num(LS.get(x.k)), n = Math.max(num(x.s.last), was, num(a.last)) + 1, t = String(n);
+    LS.set(x.k, t); if (num(LS.get(x.k)) !== n) return false;
+    while (t.length < a.digits) t = '0' + t;
+    if (!jset(giveKey(), jget(giveKey(), []).concat([a.prefix + t]))) { LS.set(x.k, String(was)); return false; }
+    return true;
+  }
+  /** หลังบ้านไม่ได้ใช้เลขที่ขอไป → เอากลับมาใช้ต่อ (เฉพาะเมื่อเครื่องนี้ยังไม่ออกเลขถัดไป) */
+  function backNo(no) {
+    var x = noParts(no); if (!x || num(LS.get(x.k)) !== x.n) return;
+    var k = kit(); Object.keys(k.d.months).forEach(function (m) { ['inv', 'sp'].forEach(function (y) { var s = k.d.months[m][y]; if (s && s.prefix === x.s.prefix && num(s.last) >= x.n) s.last = x.n - 1; }); });
+    jset('kit.' + myId(), k); LS.set(x.k, String(x.n - 1));
+  }
+  setInterval(vanNoBeat, 15000);
+  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') setTimeout(vanNoBeat, 800); });
+  window.addEventListener('online', function () { setTimeout(vanNoBeat, 2500); });
   // จำนวนครั้งที่พิมพ์ในเครื่องนี้ (หลังบ้านอาจยังไม่รู้)
   function prnKey(id) { if (isLocalId(id)) return id.substring(2); var m = jget('outmap', {}); return Object.keys(m).filter(function (k) { return m[k].id === id; })[0] || id; }
   function prnGet(id) { var x = jget('prn', {})[prnKey(id)]; return x ? num(x.n) : 0; }

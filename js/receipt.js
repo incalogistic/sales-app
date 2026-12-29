@@ -1,5 +1,5 @@
 /* ใบเสร็จแบบเดียวกับหลังบ้าน (คัดลอกจากหลังบ้านด้วยชุดสร้างไฟล์ อย่าแก้ไฟล์นี้ตรง ๆ) — ใช้พิมพ์ในเครื่องตอนไม่มีสัญญาณ */
-/*APPV:25*/
+/*APPV:26*/
 window.RCPT = function (C, doc, items, copyNo) {
 'use strict';
 function getSettings_() { return C.company; }
