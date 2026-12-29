@@ -1,4 +1,4 @@
-/*APPV:25*/
+/*APPV:26*/
 :root{--brown:#1D4ED8;--dark:#1E3A8A;--ink:#1E293B;--muted:#64748B;--line:#E2E8F0;--cream:#F5F7FB;--soft:#E8EEFC;--green:#2F6B3F;--greenbg:#E6F2E8;--red:#A33A33;--redbg:#F8E5E3;--amber:#E0B25A;--amberbg:#FBF1DC}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;height:100%;overscroll-behavior-y:none;background:var(--cream);color:var(--ink);font-family:'Noto Sans Thai',Tahoma,sans-serif;font-size:15px}
