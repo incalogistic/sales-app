@@ -1,6 +1,6 @@
 // เก็บไฟล์หน้าแอปไว้ในเครื่อง: เปิดแอปจากในเครื่องทันที ไม่ต้องรอเน็ต (ข้อมูลขายเก็บในเครื่องและส่งเมื่อมีสัญญาณ)
 // ทุกครั้งที่แก้ไฟล์: เพิ่มเลข V ที่นี่ และเลข APPV ใน index.html, css/app.css, js/receipt.js, js/app.js ให้ตรงกัน แล้วอัปโหลด sw.js เป็นไฟล์สุดท้าย
-const V = '25', CACHE = 'sales-app-v' + V, EXT = 'sales-app-ext';
+const V = '26', CACHE = 'sales-app-v' + V, EXT = 'sales-app-ext';
 const MARKED = ['index.html', 'css/app.css', 'js/receipt.js', 'js/app.js'];
 const SHELL = ['config.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon.svg', 'icons/apple-touch-icon.png'];
 const fresh = u => fetch(new Request(u, { cache: 'reload' })).then(r => { if (!r.ok) throw new Error(u + ' ' + r.status); return r; });
