@@ -1480,7 +1480,11 @@
             .concat(d.VatType === 'EX' ? [['ก่อน VAT', '', money(d.AfterDiscount)], ['VAT ' + qfmt(d.VatRate) + '%', '', money(d.VatAmount)]] : [])
             .concat([['<b>รวมทั้งสิ้น</b>', '', '<b>' + money(d.NetTotal) + '</b>'], ['ร้าน: ' + esc(d.PartyName), '', '']]), 'รอออกเลขที่'), 'temp_' + d.DocDate);
         };
-        if ($('#prt')) $('#prt').onclick = function () { printDoc(d.DocId).then(function () { render(); }); };
+        if ($('#prt')) $('#prt').onclick = function () {
+          var n = num(d.ReceiptPrints);
+          confirmBox(n ? 'พิมพ์สำเนา' : 'พิมพ์ต้นฉบับ', (n ? 'บิลนี้พิมพ์ไปแล้ว ' + n + ' ครั้ง ครั้งนี้จะออกเป็น <b>สำเนา</b>' : 'ครั้งนี้จะออกเป็น <b>ต้นฉบับ</b> ซึ่งพิมพ์ได้ใบเดียว') +
+            ' และนับทันทีที่กดต่อ<br>ตรวจกระดาษในเครื่องให้พร้อมก่อน', 'พิมพ์ต่อ').then(function (y) { if (y) printDoc(d.DocId).then(function () { render(); }); });
+        };
         if ($('#col')) $('#col').onclick = function () { go('collect', { invId: d.DocId }); };
         if (p.justSold && $('#prt')) { p.justSold = false; toast('แตะ "พิมพ์บิล" เพื่อพิมพ์ให้ร้าน แล้วรับชำระ'); }
       });
@@ -1966,7 +1970,7 @@
     }
   };
 
-  // ---------------------------------------------------------------- printing (RawBT / ระบบพิมพ์ของมือถือ)
+  // ---------------------------------------------------------------- printing (INCA Print / ระบบพิมพ์ของมือถือ)
   function slipHtml(title, head, rows, docNo) {
     var s = S.boot.settings || {}, w = num(s.RECEIPT_WIDTH_MM) === 58 ? 58 : 80;
     return '<!DOCTYPE html><html><head><meta charset="utf-8"><style>@page{size:' + w + 'mm auto;margin:2mm}body{width:' + (w - 6) + 'mm;margin:0 auto;font-family:Tahoma,"Noto Sans Thai",sans-serif;font-size:' + (w === 58 ? 10 : 12) + 'px;color:#000;line-height:1.4}' +
@@ -1981,7 +1985,7 @@
   function printDoc(docId) {
     return api('apiDocPrintHtml', docId, 'RECEIPT').then(function (html) { return printHtml(html, 'receipt_' + docId); }).catch(fail);
   }
-  /** แปลงหน้า HTML เป็นรูป (สำหรับแชร์ไป RawBT) — ใช้ SVG foreignObject ไม่ต้องพึ่งไลบรารี */
+  /** แปลงหน้า HTML เป็นรูป (สำหรับแชร์ไป INCA Print) — ใช้ SVG foreignObject ไม่ต้องพึ่งไลบรารี */
   function htmlToPng(html) {
     // เครื่องพิมพ์ความร้อน 8 จุด/มม.: 58 มม. = 384 จุด, 80 มม. = 576 จุด
     // จัดหน้าที่ครึ่งความกว้าง แล้วขยาย 2 เท่า → ตัวอักษรใหญ่พออ่านบนกระดาษ
@@ -2017,18 +2021,20 @@
   function printHtml(html, name, silentClose) {
     return new Promise(function (resolve) {
       modal('<h3>พิมพ์</h3><iframe class="rcpt" id="pv"></iframe><div style="height:10px"></div>' +
-        '<button class="btn pri block" id="raw" type="button">' + ic('print', 18) + ' พิมพ์ใบเสร็จ (RawBT)</button><div style="height:8px"></div>' +
+        '<button class="btn pri block" id="raw" type="button">' + ic('print', 18) + ' พิมพ์ใบเสร็จ (INCA Print)</button><div style="height:8px"></div>' +
         '<div class="btns"><button class="btn" id="sys" type="button">พิมพ์ด้วยมือถือ</button><button class="btn" data-close type="button">ปิด</button></div>',
         function (bg, close) {
           $('#pv', bg).srcdoc = html;
-          $('#sys', bg).onclick = function () { var w = $('#pv', bg).contentWindow; w.focus(); w.print(); };
+          var used = function (on) { $('#raw', bg).disabled = $('#sys', bg).disabled = on; }, end = function () { close(); resolve(); };   // หน้าต่างนี้พิมพ์ได้ครั้งเดียว จะพิมพ์อีกต้องกดจากหน้าบิล (นับเป็นสำเนา)
+          $('#sys', bg).onclick = function () { used(true); var w = $('#pv', bg).contentWindow; w.focus(); w.print(); };
           $('#raw', bg).onclick = function () {
+            used(true);
             htmlToPng(html).then(function (blob) {
               var file = new File([blob], (name || 'print') + '.png', { type: 'image/png' });
-              if (navigator.canShare && navigator.canShare({ files: [file] })) return navigator.share({ files: [file], title: name || 'print' });
+              if (navigator.canShare && navigator.canShare({ files: [file] })) return navigator.share({ files: [file], title: name || 'print' }).then(end);
               var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file.name; a.click();   // เครื่องที่แชร์ไฟล์ไม่ได้ → บันทึกรูปไว้พิมพ์
-              toast('บันทึกรูปไว้แล้ว เปิดด้วย RawBT เพื่อพิมพ์');
-            }).catch(function (e) { if (e && e.name !== 'AbortError') toast(e.message || 'พิมพ์ไม่สำเร็จ', true); });
+              toast('บันทึกรูปไว้แล้ว เปิดด้วย INCA Print เพื่อพิมพ์'); end();
+            }).catch(function (e) { used(false); if (e && e.name !== 'AbortError') toast(e.message || 'พิมพ์ไม่สำเร็จ', true); });
           };
           $$('[data-close]', bg).forEach(function (b) { b.addEventListener('click', function () { resolve(); }); });
           if (silentClose) bg.addEventListener('click', function (e) { if (e.target === bg) resolve(); });
