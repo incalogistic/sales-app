@@ -1,6 +1,7 @@
 /* INCA LOGISTIC SALES — แอปพนักงานขาย (แวนเซลล์ / พรีเซลล์) เชื่อมกับระบบ DMS
  * ทุกข้อมูลอ่าน/เขียนผ่าน Web App ของ DMS (POST {fn, args})
  * ไฟล์เดียว ไม่ใช้ไลบรารีภายนอก */
+/*APPV:24*/
 (function () {
   'use strict';
 
@@ -89,43 +90,109 @@
   }
 
   // ---------------------------------------------------------------- API
-  function api(fn) {
-    var raw = Array.prototype.slice.call(arguments, 1), args = raw.slice();
+  /* ระบบหลังบ้านตอบครั้งละ 2-3 วินาที → หน้าจอใช้ข้อมูลในเครื่องก่อน (quick) แล้วถามของใหม่เบื้องหลัง ถ้าต่างจากเดิมค่อยวาดใหม่
+   * ใช้ของในเครื่องเฉพาะที่ได้มาวันนี้ และได้มาหลังการบันทึกครั้งล่าสุด · การบันทึกทุกอย่างหลังบ้านตรวจซ้ำเสมอ */
+  var READ_FNS = { apiLogin: 1, apiPing: 1, apiLogo: 1, apiAppFind: 1, apiMe: 1, apiLogout: 1, apiVanCloseData: 1, apiVanCloseList: 1, apiVanCloseGet: 1, apiReturnLines: 1 };
+  var NO_STOCK = { apiCollectionSave: 1, apiDocUpload: 1, apiCustomerSave: 1, apiCustomerSetGps: 1, apiCustomerPhotoUpload: 1, apiDocPrintHtml: 1 };   // บันทึกที่ไม่กระทบสต็อก
+  var WG = 0, INFL = {}, RID = 0, lastTap = 0;
+  function api(fn) { return call(fn, Array.prototype.slice.call(arguments, 1), false); }
+  /** ถามหลังบ้าน 1 ครั้ง · คำถามเดียวกันที่ยังรอคำตอบอยู่ใช้ร่วมกัน */
+  function post(fn, raw) {
+    var read = !!CACHE_FNS[fn], args = raw.slice();
     if (fn !== 'apiLogin' && fn !== 'apiPing' && fn !== 'apiLogo' && fn !== 'apiAppFind') args.unshift(S.token);
-    if ((fn === 'apiDocGet' || fn === 'apiCustomerGet') && isLocalId(raw[0])) {        // เอกสาร/ร้านที่ยังรอส่ง
-      var mp = outmapGet(raw[0].substring(2));
-      if (!mp) return Promise.resolve(fn === 'apiDocGet' ? localDocGet(raw[0]) : localCustGet(raw[0]));
-      raw[0] = mp.id; args[args.length - raw.length] = mp.id;
-    }
-    busy(true);
+    var write = !read && !READ_FNS[fn];
+    if (write) WG++;
+    var gen = WG, k = read ? ckey(fn, raw) : '', ik = gen + '|' + S.token + '|' + k;
+    if (read && INFL[ik]) return INFL[ik].then(function (d) { return JSON.parse(JSON.stringify(d === undefined ? null : d)); });
     var ctl = window.AbortController ? new AbortController() : null;
-    var tm = setTimeout(function () { if (ctl) ctl.abort(); }, CACHE_FNS[fn] ? 25000 : 60000);
-    return fetch(S.url, {
+    var tm = setTimeout(function () { if (ctl) ctl.abort(); }, read ? 25000 : 60000);
+    var done = function () { clearTimeout(tm); if (read) delete INFL[ik]; if (write) { WG++; LS.set('wat', String(Date.now())); if (!NO_STOCK[fn]) LS.set('wats', LS.get('wat')); warm(); } };
+    var p = fetch(S.url, {
       method: 'POST', redirect: 'follow', signal: ctl ? ctl.signal : undefined,
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },   // ไม่ทำ preflight → ใช้กับ Apps Script ได้
       body: JSON.stringify({ fn: fn, args: args })
-    }).then(function (r) { return r.json(); }, function () { throw { code: 'ERR_NETWORK' }; })
-      .then(function (j) {
-        clearTimeout(tm); busy(false); netOk();
-        if (!j || j.ok !== true) {
-          var err = { code: (j && j.code) || 'ERR_BAD_REQUEST', params: (j && j.params) || {} };
-          if (err.code === 'ERR_SESSION_EXPIRED') { logout(true); }
-          throw err;
-        }
-        if (CACHE_FNS[fn]) cachePut(fn, raw, j.data);
-        return j.data;
-      }, function (e) { clearTimeout(tm); busy(false); throw e && e.code ? e : { code: 'ERR_NETWORK' }; })
-      .catch(function (e) {
-        if (e && e.code === 'ERR_NETWORK') {
-          netDown();
-          var c = CACHE_FNS[fn] ? cacheGet(fn, raw) : null;
-          if (c) return c.d;
-          var fb = offlineFallback(fn, raw);
-          if (fb) return fb;
-        }
-        throw e;
-      })
-      .then(function (d) { return CACHE_FNS[fn] ? mergeLocal(fn, raw, d) : d; });
+    }).then(function (r) { return r.json(); }).then(function (j) {
+      done(); netOk();
+      if (!j || j.ok !== true) {
+        var err = { code: (j && j.code) || 'ERR_BAD_REQUEST', params: (j && j.params) || {} };
+        if (err.code === 'ERR_SESSION_EXPIRED' && args[0] === S.token) { logout(true); }
+        throw err;
+      }
+      // มีการบันทึกระหว่างรอ → คำตอบนี้เก่าแล้ว ห้ามทับของในเครื่อง (ยอดสต็อกที่หักไปแล้วจะกลับมา)
+      if (read && args[0] === S.token) { if (gen === WG) cachePut(fn, raw, j.data); else if (!LS.get(k)) { cachePut(fn, raw, j.data); var o = jget(k, null); if (o) { o.at = 1; jset(k, o); } } }   // at 1 = ใช้ได้เฉพาะตอนไม่มีสัญญาณ
+      return j.data;
+    }, function () { done(); throw { code: 'ERR_NETWORK' }; });
+    if (read) INFL[ik] = p;
+    return p;
+  }
+  function call(fn, raw, silent) {
+    raw = raw.slice();
+    if ((fn === 'apiDocGet' || fn === 'apiCustomerGet') && isLocalId(raw[0])) {        // เอกสาร/ร้านที่ยังรอส่ง
+      var mp = outmapGet(raw[0].substring(2));
+      if (!mp) return Promise.resolve(fn === 'apiDocGet' ? localDocGet(raw[0]) : localCustGet(raw[0]));
+      raw[0] = mp.id;
+    }
+    if (!silent) busy(true);
+    var rid = RID, view = !silent && CACHE_FNS[fn];
+    var off = function () { if (!silent) { silent = true; busy(false); } };
+    return post(fn, raw).then(function (d) { off(); return d; }, function (e) {
+      off();
+      if (e && e.code === 'ERR_NETWORK') {
+        netDown();
+        var c = CACHE_FNS[fn] ? cacheGet(fn, raw) : null;
+        if (c) return c.d;
+        var fb = offlineFallback(fn, raw);
+        if (fb) return fb;
+      }
+      throw e;
+    }).then(function (d) { if (view && rid !== RID) return new Promise(function () { });      // ออกจากหน้านั้นไปแล้ว ห้ามวาดทับหน้าใหม่
+      return CACHE_FNS[fn] ? mergeLocal(fn, raw, d) : d; });
+  }
+  /** ของในเครื่องที่ยังใช้แสดงได้ · lax = ไม่สนว่ามีการบันทึกหลังจากนั้น (รายชื่อร้าน) */
+  function usable(fn, raw, lax) {
+    var c = cacheGet(fn, raw), n = Date.now();
+    if (!c || c.at > n + 60000 || ymd(new Date(c.at)) !== ymd()) return null;
+    return lax || c.at >= num(LS.get(fn === 'apiStockOnHand' ? 'wats' : 'wat')) ? c : null;
+  }
+  /** อ่านแบบไว: มีของในเครื่อง → ได้ทันที แล้วถามของใหม่เบื้องหลัง · ไม่มี → รอหลังบ้านเหมือนเดิม */
+  function fastRead(fn, raw, lax) {
+    raw = raw || [];
+    var c = isLocalId(raw[0]) ? null : usable(fn, raw, lax);
+    if (!c) return call(fn, raw, false);
+    if (Date.now() - c.at > 20000) later(fn, raw, c.d);
+    return Promise.resolve(mergeLocal(fn, raw, c.d));
+  }
+  function later(fn, raw, old) {
+    var rid = RID, was = JSON.stringify(old);
+    return post(fn, raw).then(function (d) { if (JSON.stringify(d) !== was) redraw(rid); return d; }, function (e) { if (e && e.code === 'ERR_NETWORK') netDown(); });
+  }
+  /** ข้อมูลใหม่มาถึง → วาดหน้าเดิมใหม่ เมื่อเซลล์ไม่ได้กำลังพิมพ์ แตะ หรือเปิดหน้าต่างอยู่ */
+  var REDRAW = { home: 1, sell: 1, stock: 1, bills: 1, orders: 1, collectList: 1, customer: 1, unpaid: 1, returns: 1 }, rdT = null;
+  function redraw(rid) {
+    if (rid !== RID || !S.token || !S.view || !REDRAW[S.view.name]) return;
+    clearTimeout(rdT);
+    rdT = setTimeout(function () {
+      if (rid !== RID || !S.token) return;
+      var a = document.activeElement, typing = a && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName);
+      var hold = typing || busyN > 0 || Date.now() - lastTap < 700 || $('.modal-bg') || $('.sheet-mask') || $('#main details[open]') || $('#dd:not(.hidden)') ||
+        ['#ps', '#sq', '#uq'].some(function (q) { var i = $(q); return i && i.value; });
+      if (hold) return redraw(rid);
+      var y = window.scrollY;
+      render().then(function () { window.scrollTo(0, y); });
+    }, 300);
+  }
+  ['pointerdown', 'touchmove', 'click'].forEach(function (n) { document.addEventListener(n, function () { lastTap = Date.now(); }, { capture: true, passive: true }); });
+  /** หลังบันทึก: เตรียมข้อมูลหน้าถัดไปไว้ก่อน */
+  function billsToday() { return { page: 1, pageSize: 500, docType: 'INV', dateFrom: today(), dateTo: today() }; }
+  var warmT = null;
+  function warm() {
+    clearTimeout(warmT);
+    warmT = setTimeout(function () {
+      if (!S.token || S.offline || !S.boot) return;
+      var q = [['apiAppHome', []]];
+      if (isVan()) { q.push(['apiDocList', [billsToday()]]); q.unshift(['apiCollectPending', []], ['apiVanDay', []]); myVans().forEach(function (v) { q.push(['apiStockOnHand', [v.id]]); }); }
+      q.forEach(function (x) { post(x[0], x[1]).catch(function () { }); });
+    }, 300);
   }
   function fail(e) { toast(errText(e), true); }
 
@@ -226,13 +293,16 @@
   function afterSent(kind, local) {
     if (kind === 'CL' && local && local.inv) {                                // รับเงินแล้ว → เอาบิลออกจากรายการรอรับเงินในเครื่อง กันรับซ้ำตอนสัญญาณหลุด
       var kp = ckey('apiCollectPending', []), pd = jget(kp, null), kg = ckey('apiDocGet', [local.inv]), dg = jget(kg, null);
-      if (pd && Array.isArray(pd.d)) { pd.d = pd.d.filter(function (x) { return x.DocId !== local.inv; }); jset(kp, pd); }
+      if (pd && Array.isArray(pd.d)) { pd.d = pd.d.filter(function (x) { return x.DocId !== local.inv; }); if (S.token && ymd(new Date(pd.at)) === ymd()) pd.at = Date.now(); jset(kp, pd); }
       if (dg && dg.d && dg.d.doc) { dg.d.doc.PaymentStatus = 'COLLECTING'; jset(kg, dg); }
     }
+    var kv = ckey('apiVanDay', []), dv = kind === 'INV' || kind === 'CL' ? jget(kv, null) : null;          // ขาย/รับเงิน ไม่เปลี่ยนสถานะปิดรถ
+    if (dv && ymd(new Date(dv.at)) === ymd()) { dv.at = Date.now(); jset(kv, dv); }
+    if (kind === 'INV') myVans().forEach(function (v) { var kw = ckey('apiStockOnHand', [v.id]), w0 = jget(kw, null); if (w0 && ymd(new Date(w0.at)) === ymd()) { w0.at = Date.now(); jset(kw, w0); } });
     var wh = (local && local.wh) || (S.boot && S.boot.user.VanWarehouseId);
     if (!wh || (kind !== 'INV' && kind !== 'VU') || !local || !local.items) return;
     var k = ckey('apiStockOnHand', [wh]), c = jget(k, null);
-    if (c && c.d && c.d.qty) { cutStock(c.d.qty, local.items); jset(k, c); }
+    if (c && c.d && c.d.qty) { cutStock(c.d.qty, local.items); if (kind === 'INV' && ymd(new Date(c.at)) === ymd()) c.at = Date.now(); jset(k, c); }
     if (kind === 'INV') { var k2 = ckey('apiVanDay', []), v = jget(k2, null); if (v && v.d) { v.d.openBills = num(v.d.openBills) + 1; jset(k2, v); } }
   }
   function cutStock(qty, items) { items.forEach(function (i) { if (qty[i.ProductCode]) qty[i.ProductCode][0] = r2(num(qty[i.ProductCode][0]) - num(i.QtyBase)); }); }
@@ -503,7 +573,7 @@
   }
   function home() { S.stack = []; S.view = { name: 'home', params: {} }; render(); }
   function render() {
-    var v = VIEWS[S.view.name];
+    var v = VIEWS[S.view.name], rid = ++RID;
     var main = $('#main');
     main.innerHTML = '';
     window.scrollTo(0, 0);
@@ -521,7 +591,8 @@
       drawTabs();
     }
     drawNet();
-    Promise.resolve(v.render(main, S.view.params)).catch(function (e) {
+    return Promise.resolve(v.render(main, S.view.params)).catch(function (e) {
+      if (rid !== RID) return;                       // ออกจากหน้านั้นไปแล้ว
       main.innerHTML = '<div class="warn">' + esc(errText(e)) + '</div><div style="height:10px"></div><button class="btn block" id="retry">ลองใหม่</button>';
       var b = $('#retry'); if (b) b.onclick = render;
     });
@@ -577,31 +648,54 @@
   }
 
   // ---------------------------------------------------------------- data loaders
-  function loadCatalog(force) {
-    if (S.cat && !force && S.catDay === today() && Date.now() - S.catAt < 9e5) return Promise.resolve(S.cat);
-    return api('apiProductCatalog', today()).then(function (c) {
-      S.cat = c.products || [];
-      S.promo = c.promo || null; S.priceRule = c.priceRule || ''; S.catDay = today(); S.catAt = Date.now();
-      S.catMap = {};
-      S.cat.forEach(function (p) {
-        p.units = (p.units || []).slice().sort(function (a, b) { return num(b.Factor) - num(a.Factor); });
-        S.catMap[p.ProductCode] = p;
-      });
-      return S.cat;
+  function setCatalog(c) {
+    S.cat = c.products || [];
+    S.promo = c.promo || null; S.priceRule = c.priceRule || ''; S.catDay = today(); S.catAt = Date.now();
+    S.catMap = {};
+    S.cat.forEach(function (p) {
+      p.units = (p.units || []).slice().sort(function (a, b) { return num(b.Factor) - num(a.Factor); });
+      S.catMap[p.ProductCode] = p;
     });
+    return S.cat;
   }
-  function loadParties(force) {
+  function newCatalog(old) {                       // ถามราคา/โปรใหม่เบื้องหลัง · เปลี่ยน → วาดหน้าขายใหม่
+    var rid = RID, was = JSON.stringify(old), d0 = today();
+    return post('apiProductCatalog', [d0]).then(function (c) { if (d0 !== today()) return; var ch = JSON.stringify(c) !== was; setCatalog(JSON.parse(JSON.stringify(c))); if (ch) redraw(rid); },
+      function (e) { if (e && e.code === 'ERR_NETWORK') netDown(); });
+  }
+  function loadCatalog(force, silent) {
+    if (!force && S.cat && S.catDay === today() && Date.now() - S.catAt < 9e5) return Promise.resolve(S.cat);
+    var c = force ? null : usable('apiProductCatalog', [today()], true);
+    if (c) {
+      if (Date.now() - c.at > 20000) newCatalog(c.d);
+      return Promise.resolve(setCatalog(c.d));
+    }
+    return call('apiProductCatalog', [today()], silent).then(setCatalog);
+  }
+  function loadParties(force, silent) {
     if (S.parties && !force) return Promise.resolve(S.parties);
-    return api('apiPartyList', 'C', '').then(function (l) { S.parties = l || []; return S.parties; });
+    var raw = ['C', ''], c = force ? null : usable('apiPartyList', raw, true);
+    if (c) {
+      if (Date.now() - c.at > 20000 || c.at < num(LS.get('wat'))) {
+        var rid = RID, was = JSON.stringify(c.d);
+        post('apiPartyList', raw).then(function (l) { S.parties = l || []; if (JSON.stringify(l) !== was) redraw(rid); }, function (e) { if (e && e.code === 'ERR_NETWORK') netDown(); });
+      }
+      S.parties = c.d || [];
+      return Promise.resolve(S.parties);
+    }
+    return call('apiPartyList', raw, silent).then(function (l) { S.parties = l || []; return S.parties; });
   }
-  function loadLookups() {
+  function loadLookups(silent) {
     if (S.lookups) return Promise.resolve(S.lookups);
-    return api('apiLookups').then(function (l) { S.lookups = l; return l; });
+    return call('apiLookups', [], silent === true).then(function (l) { S.lookups = l; return l; });
   }
-  function loadGeo() {
+  function loadGeo(silent) {                       // จังหวัด/อำเภอ/ตำบล แทบไม่เปลี่ยน → ใช้ของในเครื่องได้ 7 วัน
     if (S.geo) return Promise.resolve(S.geo);
-    return api('apiGeo').then(function (g) { S.geo = g; return g; });
+    var c = cacheGet('apiGeo', []);
+    if (c && Date.now() - c.at < 7 * 864e5 && c.at <= Date.now() + 60000) { S.geo = c.d; return Promise.resolve(S.geo); }
+    return call('apiGeo', [], silent === true).then(function (g) { S.geo = g; return g; });
   }
+  function docsQ(f) { return fastRead('apiDocList', [Object.assign({ page: 1, pageSize: 500 }, f)]).then(function (p) { return p.items || []; }); }
   function docs(f) { return api('apiDocList', Object.assign({ page: 1, pageSize: 500 }, f)).then(function (p) { return p.items || []; }); }
 
   // ---------------------------------------------------------------- unit helpers (ลัง / กล่อง / ชิ้น)
@@ -652,7 +746,7 @@
   }
   function taglineHtml() { var t = brand().tagline; return t ? '<div class="tagline">' + esc(t) + '</div>' : ''; }
   function loadBrand() {
-    return api('apiLogo').then(function (b) {
+    return call('apiLogo', [], true).then(function (b) {
       LS.set('brand', JSON.stringify({ url: b.url && b.url.length < 300000 ? b.url : '', salesAppName: b.salesAppName, company: b.company, color: b.color, tagline: b.tagline || '' }));
       applyBrand();
     }).catch(function () { });
@@ -807,7 +901,9 @@
         '<div class="quick">' + quick.map(function (q) { return '<button type="button" class="qk" data-go="' + q[0] + '"><b>' + q[1] + '</b><span>' + q[2] + '</span></button>'; }).join('') + '</div>' +
         (isVan() ? '<div class="sec">ร้านที่ต้องเยี่ยมวันนี้ <span class="muted small" id="vcount"></span></div><div id="visits"><div class="muted small">กำลังโหลด…</div></div><div id="offplan"></div>' : '') + '</div>';
       $$('[data-go]').forEach(function (b) { b.onclick = function () { go(b.getAttribute('data-go')); }; });
-      return Promise.all([api('apiAppHome'), isVan() ? api('apiCollectPending') : Promise.resolve([]), loadParties().catch(function () { return []; }), vanDay()]).then(function (r) {
+      var rid = RID, now = function (fn) { return usable(fn, []) ? fastRead(fn) : call(fn, [], true); };        // หน้าแรกไม่บังจอ กดเมนูได้เลยระหว่างโหลด
+      return Promise.all([now('apiAppHome'), isVan() ? now('apiCollectPending') : Promise.resolve([]), loadParties(false, true).catch(function () { return []; }), isVan() ? now('apiVanDay').catch(function () { return null; }) : null]).then(function (r) {
+        if (rid !== RID) return;
         var h = r[0], pend = r[1], vb = vanBlock(r[3]), vd = r[3];
         $('#hToday').textContent = '฿' + money0(h.today.total);
         $('#hBills').textContent = h.today.count + (isVan() ? ' บิล' : ' ใบสั่งขาย') + ' วันนี้';
@@ -903,7 +999,7 @@
         });
       };
       $('#q').oninput = debounce(draw, 150);
-      if (!p.pick) api('apiCustomerList', { status: 'PENDING', pageSize: 50 }).then(function (pg) {
+      if (!p.pick) call('apiCustomerList', [{ status: 'PENDING', pageSize: 50 }], true).then(function (pg) {
         var l = (pg.items || []).filter(function (c) { return c.CreatedBy === S.boot.user.UserId; });
         if (!l.length || !$('#pend')) return;
         $('#pend').innerHTML = '<div class="sec">คำขอเปิดร้านของฉัน · รอแอดมินอนุมัติ ' + l.length + ' ร้าน</div><div class="rows">' + l.map(function (c) {
@@ -914,7 +1010,7 @@
       }).catch(function () { });
       return loadParties().then(function () {
         draw();
-        if (!isVan()) return docs({ docType: 'SO', dateFrom: monthStart(), dateTo: today() }).then(function (l) {
+        if (!isVan()) return docsQ({ docType: 'SO', dateFrom: monthStart(), dateTo: today() }).then(function (l) {
           l.forEach(function (d) { if (d.Status !== 'CANCELLED') orders[d.PartyId] = (orders[d.PartyId] || 0) + 1; });
           draw();
         });
@@ -935,7 +1031,7 @@
   VIEWS.customer = {
     shell: true, title: 'ข้อมูลร้าน',
     render: function (el, p) {
-      return api('apiCustomerGet', p.id).then(function (c) {
+      return fastRead('apiCustomerGet', [p.id]).then(function (c) {
         var place = [c.Subdistrict && 'ต.' + c.Subdistrict, c.District && 'อ.' + c.District].filter(Boolean).join(' ');
         var addr = [c.Address, place, c.Province && 'จ.' + c.Province].filter(Boolean).join(' ');
         var pos = TRK.pos, d = pos && c.Lat ? distKm(pos.lat, pos.lng, +c.Lat, +c.Lng) : null;
@@ -971,7 +1067,7 @@
         if (c.Status === 'PENDING' || c.Status === 'QUEUED') { $('#visitBox').innerHTML = ''; if (c.Status === 'QUEUED') $('#h').innerHTML = '-'; }
         if ($('#sell')) $('#sell').onclick = function () { go('sell', { party: c.CustomerId }); };
         if ($('#srt')) $('#srt').onclick = function () { go('shopReturn', { party: c.CustomerId, name: c.Name }); };
-        if ($('#up')) api('apiMyUnpaid', c.CustomerId).then(function (u) {
+        if ($('#up')) fastRead('apiMyUnpaid', [c.CustomerId]).then(function (u) {
           if (!$('#up')) return;
           $('#up').className = ''; $('#up').innerHTML = u.bills.map(unpaidRow).join('') + (u.credit ? '<div class="small muted">มีใบลดหนี้รอหัก ' + money(u.credit) + ' บาท</div>' : '') || '<span class="small muted">ไม่มีบิลค้าง</span>'; bindDocRows();
         }).catch(function (e) { if ($('#up')) $('#up').textContent = errText(e); });
@@ -985,7 +1081,7 @@
           }).catch(function (e) { fail(e.code ? e : { code: e.message || e }); });
         };
         if (c.Status === 'QUEUED') { var mo = $('details.more'); if (mo) mo.remove(); return; }
-        return docs({ partyId: c.CustomerId, docType: isVan() ? 'INV' : 'SO', dateFrom: isVan() ? today() : monthStart(), dateTo: today() }).then(function (l) {
+        return docsQ({ partyId: c.CustomerId, docType: isVan() ? 'INV' : 'SO', dateFrom: isVan() ? today() : monthStart(), dateTo: today() }).then(function (l) {
           $('#h').innerHTML = l.length ? l.slice(0, 20).map(docRow).join('') : 'ยังไม่มีรายการ';
           bindDocRows();
         });
@@ -1129,9 +1225,9 @@
   VIEWS.sell = {
     shell: true, title: function () { return isVan() ? 'ขายสินค้า' : 'สั่งขาย'; },
     render: function (el, p) {
-      var pre = isVan() ? api('apiCollectPending') : Promise.resolve([]);
+      var pre = isVan() ? fastRead('apiCollectPending') : Promise.resolve([]);
       var vans = isVan() ? myVans() : [];
-      return Promise.all([loadCatalog(), loadParties(), pre, Promise.all(vans.map(function (v) { return api('apiStockOnHand', v.id).catch(function (e) { if (vans.length < 2) throw e; return null; }); })), vanDay()]).then(function (r) {
+      return Promise.all([loadCatalog(), loadParties(), pre, Promise.all(vans.map(function (v) { return fastRead('apiStockOnHand', [v.id]).catch(function (e) { if (vans.length < 2) throw e; return null; }); })), vanDay()]).then(function (r) {
         var vb = vanBlock(r[4]);
         if (vb) {   // ปิดรถแล้ว / ยังไม่ปิดรถของวันก่อน
           el.innerHTML = '<div class="warn">' + esc(vb.text) + '</div><div style="height:10px"></div><button class="btn pri block" id="vcGo" type="button">' + (vb.kind === 'need' ? 'ไปปิดรถ' : 'ดูใบปิดรถ') + '</button>';
@@ -1360,7 +1456,8 @@
             }).catch(function (e) { fail(e); if (e && ['ERR_STOCK_SHORT', 'ERR_VAN_CLOSED', 'ERR_VAN_NOT_CLOSED', 'ERR_COLLECT_FIRST'].indexOf(e.code) >= 0) render(); });
           });
         };
-        cart.items.forEach(function (i) { if (i.base > canSell(i.code)) i.base = canSell(i.code); });
+        var clip = 0; cart.items.forEach(function (i) { if (i.base > canSell(i.code)) { i.base = canSell(i.code); clip++; } });
+        if (clip) toast('ของบนรถเหลือน้อยกว่าที่คีย์ไว้ ปรับจำนวนให้แล้ว ' + clip + ' รายการ', true);
         draw(); foot();
         if (p.repeat && !cart.items.length) { p.repeat = false; repeatLast(); }
         else if (cart.items.length) price();
@@ -1382,7 +1479,7 @@
   VIEWS.bills = {
     shell: true, title: 'บิลวันนี้',
     render: function (el) {
-      return docs({ docType: 'INV', dateFrom: today(), dateTo: today() }).then(function (l) {
+      return docsQ({ docType: 'INV', dateFrom: today(), dateTo: today() }).then(function (l) {
         var ok = l.filter(function (d) { return d.Status !== 'CANCELLED'; });
         el.innerHTML = '<div class="card between"><div><div class="muted small">' + thDate(today()) + '</div><div class="big">' + money(ok.reduce(function (s, d) { return s + num(d.NetTotal); }, 0)) + '</div></div>' +
           '<div class="r muted">' + ok.length + ' บิล</div></div><div class="list">' + (l.map(docRow).join('') || '<div class="muted c">วันนี้ยังไม่มีบิล</div>') + '</div>';
@@ -1393,7 +1490,7 @@
   VIEWS.orders = {
     shell: true, title: 'ออเดอร์เดือนนี้',
     render: function (el) {
-      return docs({ docType: 'SO', dateFrom: monthStart(), dateTo: today() }).then(function (l) {
+      return docsQ({ docType: 'SO', dateFrom: monthStart(), dateTo: today() }).then(function (l) {
         el.innerHTML = '<div class="muted small" style="margin-bottom:8px">ดูได้เฉพาะออเดอร์ของเดือนนี้ · ขอยกเลิกได้โดยแตะที่ออเดอร์</div><div class="list">' +
           (l.map(docRow).join('') || '<div class="muted c">เดือนนี้ยังไม่มีออเดอร์</div>') + '</div>';
         bindDocRows();
@@ -1499,7 +1596,7 @@
   VIEWS.collectList = {
     shell: true, title: 'รับชำระเงิน',
     render: function (el) {
-      return api('apiCollectPending').then(function (l) {
+      return fastRead('apiCollectPending').then(function (l) {
         el.innerHTML = l.length ? l.map(function (d) {
           return '<div class="card"><div class="between"><div><div class="b">' + esc(d.DocNo) + '</div><div class="muted small">' + esc(d.PartyName) + ' · ' + thDate(d.DocDate) + '</div></div>' +
             '<div class="r"><div class="b">' + money(d.NetTotal) + '</div><button class="btn grn" type="button" data-col="' + esc(d.DocId) + '">รับชำระ</button></div></div></div>';
@@ -1559,7 +1656,7 @@
     shell: true, title: 'สต็อกบนรถ',
     render: function (el) {
       var wh = vanPick();
-      return Promise.all([loadCatalog(), api('apiStockOnHand', wh)]).then(function (r) {
+      return Promise.all([loadCatalog(), fastRead('apiStockOnHand', [wh])]).then(function (r) {
         var q = r[1].qty || {};
         var rows = S.cat.filter(function (p) { return q[p.ProductCode] && q[p.ProductCode][0] > 0; });
         var tot = rows.reduce(function (s0, p) { return s0 + (num(q[p.ProductCode][0]) / (unitsOf(p.ProductCode)[0] || { f: 1 }).f); }, 0);
@@ -1594,7 +1691,7 @@
       render: function (el) {
         var sel = {}, filt = kind === 'VU' ? 'ONCAR' : 'ALL';   // sel[code][unit] = qty
         var wh = S.boot.user.VanWarehouseId;
-        return Promise.all([loadCatalog(), wh ? api('apiStockOnHand', wh).catch(function () { return null; }) : Promise.resolve(null)]).then(function (r) {
+        return Promise.all([loadCatalog(), wh ? (kind === 'VL' ? fastRead('apiStockOnHand', [wh]) : api('apiStockOnHand', wh)).catch(function () { return null; }) : Promise.resolve(null)]).then(function (r) {
           var stock = r[1] && r[1].qty ? r[1].qty : {};
           var onCar = function (c) { return num((stock[c] || [0])[0]); };
           var picked = function (c) { var o = sel[c] || {}; return Object.keys(o).some(function (u) { return o[u] > 0; }); };
@@ -1680,7 +1777,7 @@
   VIEWS.loadReq = loadView('VL');
   VIEWS.returnReq = loadView('VU');
   // ---------------------------------------------------------------- ปิดรถแวน: นับเงิน + นับของ แล้วส่งให้บัญชียืนยัน
-  function vanDay() { return isVan() ? api('apiVanDay').catch(function () { return null; }) : Promise.resolve(null); }
+  function vanDay(fresh) { return isVan() ? (fresh === true ? api('apiVanDay') : fastRead('apiVanDay')).catch(function () { return null; }) : Promise.resolve(null); }
   /** ขายได้ไหมตามสถานะปิดรถ: null = ขายได้ */
   function vanBlock(v) {
     if (!isVan() || !v) return null;
@@ -1702,7 +1799,7 @@
         $('#ob').onclick = function () { go('outbox'); };
         return;
       }
-      return Promise.all([loadCatalog(), api('apiVanCloseData'), api('apiVanCloseList', {}), vanDay()]).then(function (r) {
+      return Promise.all([loadCatalog(), api('apiVanCloseData'), api('apiVanCloseList', {}), vanDay(true)]).then(function (r) {
         var d = r[1], hist = (r[2].items || []).slice(0, 7), vd = r[3];
         var histH = hist.length ? '<div class="sec">ใบปิดรถล่าสุด</div><div class="rows">' + hist.map(function (c) {
           return '<button type="button" class="li" data-vc="' + esc(c.ClosingId) + '"><div class="grow"><b>' + thDate(c.CloseDate) + '</b><div class="muted small">เงินสด ' + money(c.CashSubmitted) + (c.CashDiff ? ' (ต่าง ' + money(c.CashDiff) + ')' : '') + ' · ' + (c.StockDiffs ? 'ของไม่ตรง ' + c.StockDiffs + ' รายการ' : 'ของตรง') + '</div></div>' + chip(VCST, c.Status) + '</button>';
@@ -1863,7 +1960,7 @@
     shell: true, title: 'บิลค้างชำระ',
     render: function (el) {
       var od = false;
-      return api('apiMyUnpaid', '').then(function (u) {
+      return fastRead('apiMyUnpaid', ['']).then(function (u) {
         el.innerHTML = '<div class="stack"><div class="hero sm"><div class="lbl">ค้างชำระทั้งหมด ' + u.bills.length + ' บิล</div><div class="amt">฿' + money(u.total) + '</div><div class="lbl">' + (u.overdue ? 'เกินกำหนดแล้ว ฿' + money(u.overdue) : 'ยังไม่มีบิลเกินกำหนด') + (u.credit ? ' · ใบลดหนี้รอหัก ฿' + money(u.credit) : '') + '</div></div>' +
           '<div class="sticky"><div class="sbox">' + ic('search', 18) + '<input class="input" id="uq" placeholder="ค้นหาร้าน หรือเลขที่บิล"></div><div class="chips" style="margin-top:6px"><button type="button" class="chipb on" data-o="">ทั้งหมด</button><button type="button" class="chipb" data-o="1">เกินกำหนด</button></div></div><div id="ul"></div>' +
           '<div class="muted small c">ดูอย่างเดียว · ยอดลดเมื่อบัญชียืนยันรับชำระ</div></div>';
@@ -1885,7 +1982,7 @@
     shell: true, title: 'รับคืนสินค้าจากร้าน',
     render: function (el) {
       var f = new Date(); f.setDate(f.getDate() - 60);
-      return docs({ docType: 'RT', dateFrom: ymd(f), dateTo: today() }).then(function (l) {
+      return docsQ({ docType: 'RT', dateFrom: ymd(f), dateTo: today() }).then(function (l) {
         el.innerHTML = '<div class="stack"><div class="hint">เลือกร้าน → กด "รับคืนสินค้าจากร้านนี้" → เลือกบิลที่ร้านซื้อไป แล้วใส่จำนวนที่คืน</div><button class="btn pri block" id="pk" type="button">เลือกร้านที่จะรับคืน</button>' +
           '<div class="sec">ใบรับคืน 60 วันล่าสุด</div><div class="list">' + (l.map(docRow).join('') || '<div class="muted c">ยังไม่มีใบรับคืน</div>') + '</div></div>';
         $('#pk').onclick = function () { go('customers'); };
@@ -2130,7 +2227,7 @@
 
   // ---------------------------------------------------------------- start / logout
   function logout(expired) {
-    if (S.token && !expired) { visitOut(); trk('CLOSE'); trkFlush(true); api('apiLogout').catch(function () { }); }
+    if (S.token && !expired) { visitOut(); trk('CLOSE'); trkFlush(true); call('apiLogout', [], true).catch(function () { }); }
     S.token = ''; S.boot = null; S.cat = null; S.parties = null; S.cart = null; S.stack = [];
     LS.del('token');
     if (expired) {
@@ -2144,14 +2241,17 @@
     render();
     trkStart();
     // เตรียมข้อมูลไว้ในเครื่อง (ใช้ตอนไม่มีสัญญาณ) แล้วส่งรายการที่ค้าง
-    var u = S.boot.user, jobs = [function () { return loadCatalog(true); }, function () { return loadParties(true); }, loadLookups,
-      function () { return isVan() ? Promise.all(myVans().map(function (v) { return api('apiStockOnHand', v.id); })) : null; },
-      function () { return isVan() ? api('apiCollectPending') : null; }, vanDay, loadGeo];
-    var i = 0, nextJob = function () {
-      if (i >= jobs.length || S.offline || !S.token) return flush();
-      return Promise.resolve().then(jobs[i++]).catch(function () { }).then(nextJob);
+    var tok = S.token, young = function (fn, raw) { var c = usable(fn, raw); return c && Date.now() - c.at < 60000; };
+    var get = function (fn, raw) { return function () { return young(fn, raw) ? null : post(fn, raw); }; };
+    var jobs = [function () { return young('apiProductCatalog', [today()]) ? loadCatalog() : loadCatalog(true, true); }, function () { return young('apiPartyList', ['C', '']) ? null : loadParties(true, true); }];
+    if (isVan()) { myVans().forEach(function (v) { jobs.push(get('apiStockOnHand', [v.id])); }); jobs.push(get('apiCollectPending', []), get('apiVanDay', []), get('apiDocList', [billsToday()])); }
+    jobs.push(function () { return loadLookups(true); }, function () { return loadGeo(true); });
+    var i = 0, run = function () {
+      if (i >= jobs.length || S.offline || S.token !== tok) return;
+      return Promise.resolve().then(jobs[i++]).catch(function () { }).then(run);
     };
-    setTimeout(function () { if (!S.offline) nextJob(); drawNet(); }, 1500);
+    var nextJob = function () { Promise.all([run(), run()]).then(function () { if (S.token === tok) flush(); }); };
+    setTimeout(function () { if (!S.offline && S.token === tok) nextJob(); drawNet(); }, 300);
   }
   function boot() {
     $('#back').onclick = back;
@@ -2168,8 +2268,14 @@
     applyBrand();
     S.view = { name: 'login', params: {} }; render();
     loadBrand().then(function () { if (S.view && S.view.name === 'login' && !$$('.dots span.on').length && $('#un').value === (LS.get('username') || '') && document.activeElement !== $('#un')) render(); });   // ไม่วาดใหม่ทับ User ที่กำลังพิมพ์
-    if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(function () { });
+    if ('serviceWorker' in navigator && location.protocol === 'https:') {
+      var had = !!navigator.serviceWorker.controller, once = false;
+      navigator.serviceWorker.addEventListener('controllerchange', function () {      // มีรุ่นใหม่ → เปลี่ยนให้เลยถ้ายังอยู่หน้าเข้าระบบและยังไม่ได้พิมพ์
+        if (had && !once && !S.token && S.view.name === 'login' && !$$('.dots span.on').length && document.activeElement !== $('#un')) { once = true; location.reload(); }
+      });
+      navigator.serviceWorker.register('sw.js').catch(function () { });
+    }
   }
-  window.SalesApp = { S: S, go: go, api: api, htmlToPng: htmlToPng };   // สำหรับทดสอบ
+  window.SalesApp = { S: S, go: go, api: api, start: start, htmlToPng: htmlToPng };   // สำหรับทดสอบ
   boot();
 })();
