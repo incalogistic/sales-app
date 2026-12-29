@@ -679,16 +679,20 @@
   };
 
   // ---------------------------------------------------------------- login (User + PIN)
+  /** จำ User ที่เข้าระบบสำเร็จล่าสุดของเครื่องนี้ ครั้งต่อไปใส่แค่ PIN (ไม่จำ PIN) */
+  function remember(un, bt) { LS.set('username', un); LS.set('username.name', (bt && bt.user && bt.user.FullName) || ''); }
   VIEWS.login = {
     render: function (el) {
       var user = LS.get('username') || '', pin = '';
       el.innerHTML = '<div class="login">' + logoHtml() + '<h2 style="margin:0 0 4px">' + esc(brand().salesAppName || 'INCA LOGISTIC SALES') + '</h2>' + taglineHtml() +
         '<div class="muted small" style="margin-bottom:14px">' + esc(brand().company || '') + (brand().company ? ' · ' : '') + 'เข้าระบบด้วย User และ PIN</div>' +
-        '<input class="input c" id="un" placeholder="User เช่น V01, PS01" autocapitalize="characters" autocomplete="username" value="' + esc(user) + '">' +
+        (user ? '<div class="lastu" id="lastu"><div><b>' + esc(user) + '</b>' + (LS.get('username.name') ? '<span>' + esc(LS.get('username.name')) + '</span>' : '') + '</div><button type="button" id="chg">เปลี่ยน User</button></div>' : '') +
+        '<input class="input c" id="un" placeholder="User เช่น V01, PS01" autocapitalize="characters" autocomplete="username"' + (user ? ' style="display:none"' : '') + ' value="' + esc(user) + '">' +
         '<div class="dots">' + [0, 1, 2, 3, 4, 5].map(function () { return '<span></span>'; }).join('') + '</div>' +
         '<div class="pad">' + [1, 2, 3, 4, 5, 6, 7, 8, 9].map(function (n) { return '<button type="button" data-k="' + n + '">' + n + '</button>'; }).join('') +
         (brands().length ? '<span></span>' : '<button type="button" class="x" data-k="set">ตั้งค่า</button>') + '<button type="button" data-k="0">0</button><button type="button" class="x" data-k="del">ลบ</button></div>' +
         '<p class="muted small" style="margin-top:16px">ลืม PIN? ติดต่อแอดมินเพื่อรีเซ็ต</p></div>';
+      if ($('#chg')) $('#chg').onclick = function () { pin = ''; dots(); $('#lastu').remove(); var i = $('#un'); i.style.display = ''; i.value = ''; i.focus(); };
       var dots = function () { $$('.dots span').forEach(function (d, i) { d.classList.toggle('on', i < pin.length); }); };
       var submit = function () {
         var un = $('#un').value.trim().toUpperCase();
@@ -698,7 +702,7 @@
           if (url !== S.url) { S.url = url; LS.set('url', url); }
           return api('apiLogin', un, pin, 'APP');
         }).then(function (r) {
-          LS.set('username', un);
+          remember(un, r.boot);
           var mp = urlMap(); mp[un] = S.url; LS.set('urlmap', JSON.stringify(mp));
           loadBrand();
           S.token = r.token; S.boot = r.boot;
@@ -713,7 +717,7 @@
           var had = !!jget('offauth.' + un, null);
           offlineLogin(un, p0).then(function (a) {
             if (!a) { toast(had ? 'ไม่มีสัญญาณ และ PIN ไม่ตรงกับที่เคยเข้าในเครื่องนี้' : 'ไม่มีสัญญาณ — ต้องเข้าระบบแบบมีสัญญาณในเครื่องนี้ก่อนอย่างน้อย 1 ครั้ง', true); return; }
-            S.url = a.url; S.token = a.token; S.boot = a.boot; S.offline = true;
+            S.url = a.url; S.token = a.token; S.boot = a.boot; S.offline = true; remember(un, a.boot);
             toast('ไม่มีสัญญาณ — เข้าแบบออฟไลน์ ใช้ข้อมูลล่าสุดในเครื่อง');
             start();
           });
@@ -2163,7 +2167,7 @@
     LS.del('token');
     applyBrand();
     S.view = { name: 'login', params: {} }; render();
-    loadBrand().then(function () { if (S.view && S.view.name === 'login' && !$$('.dots span.on').length) render(); });
+    loadBrand().then(function () { if (S.view && S.view.name === 'login' && !$$('.dots span.on').length && $('#un').value === (LS.get('username') || '') && document.activeElement !== $('#un')) render(); });   // ไม่วาดใหม่ทับ User ที่กำลังพิมพ์
     if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(function () { });
   }
   window.SalesApp = { S: S, go: go, api: api, htmlToPng: htmlToPng };   // สำหรับทดสอบ
