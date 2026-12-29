@@ -80,6 +80,10 @@ img.logo.mark{background:none;padding:0;width:84px;height:84px;border-radius:22p
 .dots{display:flex;justify-content:center;gap:12px;margin:16px 0}
 .dots span{width:14px;height:14px;border-radius:50%;border:2px solid var(--brown)}
 .dots span.on{background:var(--brown)}
+.lastu{display:flex;align-items:center;justify-content:space-between;gap:10px;background:#fff;border:1px solid var(--line);border-radius:14px;padding:10px 14px;text-align:left}
+.lastu b{display:block;font-size:18px;letter-spacing:1px}
+.lastu span{color:var(--muted);font-size:14px}
+.lastu button{border:0;background:transparent;color:var(--brown);font-size:15px;font-weight:600;padding:10px 0 10px 10px;min-height:44px;white-space:nowrap;cursor:pointer}
 #un{text-transform:uppercase;font-weight:600;letter-spacing:1px}
 .pad{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;max-width:300px;margin:0 auto}
 .pad button{height:58px;border-radius:14px;border:1px solid var(--line);background:#fff;font-size:22px;font-weight:600;cursor:pointer}
